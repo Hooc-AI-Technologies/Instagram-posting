@@ -1,0 +1,226 @@
+import base64
+import json
+import re
+import uuid
+from io import BytesIO
+from pathlib import Path
+from typing import List, Tuple
+import httpx
+from PIL import Image
+from app.config import MEDIA_DIR
+from app.services.config_service import get_project_ai_key
+
+
+def _project_media_dir(project_id: int) -> Path:
+    d = MEDIA_DIR / f"project_{project_id}" / "generated"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _save_image_bytes(
+    raw_bytes: bytes, project_id: int, prefix: str, strip_corner_watermark: bool = False
+) -> str:
+    out_dir = _project_media_dir(project_id)
+    filename = f"{prefix}_{uuid.uuid4().hex[:10]}.jpg"
+    out_path = out_dir / filename
+    img = Image.open(BytesIO(raw_bytes)).convert("RGB")
+    if strip_corner_watermark:
+        w, h = img.size
+        # Crop 6% from bottom and right (preserving aspect ratio) to remove corner watermark
+        crop_w = int(w * 0.94)
+        crop_h = int(h * 0.94)
+        img = img.crop((0, 0, crop_w, crop_h)).resize((w, h), Image.Resampling.LANCZOS)
+    img.save(out_path, format="JPEG", quality=92)
+    return f"/media/project_{project_id}/generated/{filename}"
+
+
+def generate_caption_and_hashtags(
+    project: dict,
+    provider: str,
+    topic_prompt: str,
+    brand_voice: str,
+    default_hashtags: str,
+    post_type: str,
+) -> Tuple[str, str]:
+    sys_prompt = (
+        f"You are an expert Instagram social media copywriter. Brand voice: {brand_voice}. "
+        f"Post format: {post_type}. Return ONLY valid JSON with keys 'caption' and 'hashtags'. "
+        "Keep caption engaging with a clear hook and CTA. Provide 10-18 relevant hashtags as a single space-separated string."
+    )
+    user_prompt = f"Topic/Brief: {topic_prompt}\nDefault brand hashtags to include if relevant: {default_hashtags}"
+
+    if provider == "openai":
+        api_key = get_project_ai_key(project, "openai")
+        if not api_key:
+            raise ValueError("OpenAI API key is not configured for this client.")
+        from openai import OpenAI
+
+        client = OpenAI(api_key=api_key)
+        resp = None
+        last_err = None
+        for text_model in ["gpt-4o-mini", "gpt-6.3-astra", "gpt-6.2-sol"]:
+            try:
+                resp = client.chat.completions.create(
+                    model=text_model,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    response_format={"type": "json_object"},
+                )
+                break
+            except Exception as exc:
+                last_err = exc
+        if resp is None:
+            raise last_err
+        data = json.loads(resp.choices[0].message.content or "{}")
+        return data.get("caption", ""), data.get("hashtags", default_hashtags)
+
+    api_key = get_project_ai_key(project, "gemini")
+    if not api_key:
+        raise ValueError("Gemini API key is not configured for this client.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    resp = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=f"{sys_prompt}\n\n{user_prompt}",
+        config=types.GenerateContentConfig(response_mime_type="application/json"),
+    )
+    data = json.loads(resp.text or "{}")
+    return data.get("caption", ""), data.get("hashtags", default_hashtags)
+
+
+def extract_carousel_slides(topic_prompt: str) -> Tuple[int, List[str]]:
+    """Parses slide count and per-slide descriptions from prompts like '3 slides: 1) ..., 2) ..., 3) ...'."""
+    parts = re.split(r"(?:^|\s)\d+\)\s*", topic_prompt.strip())
+    slides = [p.strip(" ,.;:") for p in parts[1:] if p.strip()]
+    if slides:
+        return len(slides), slides
+    m = re.search(r"(\d+)\s*slides?", topic_prompt, re.IGNORECASE)
+    if m:
+        n = max(2, min(10, int(m.group(1))))
+        return n, [f"{topic_prompt} — Slide {i + 1} of {n}" for i in range(n)]
+    return 3, [f"{topic_prompt} — Slide {i + 1}" for i in range(3)]
+
+
+def generate_images_for_post(
+    project: dict,
+    project_id: int,
+    post_id: int,
+    provider: str,
+    topic_prompt: str,
+    brand_voice: str,
+    post_type: str,
+    count: int = 3,
+    start_index: int = 0,
+    _allow_fallback: bool = True,
+) -> List[str]:
+    aspect = "9:16" if post_type == "reel" else "1:1"
+    if post_type == "carousel" and start_index == 0:
+        slide_count, slide_prompts = extract_carousel_slides(topic_prompt)
+        prompts_to_gen = [
+            f"Instagram carousel slide {i + 1}/{slide_count}. Brand style: {brand_voice}. {sp}. High quality, clean composition, no watermarks."
+            for i, sp in enumerate(slide_prompts)
+        ]
+    else:
+        prompts_to_gen = [
+            f"Instagram {post_type} visual. Brand style: {brand_voice}. Subject: {topic_prompt}. High quality, clean composition, no watermarks. (Creative variation #{start_index + idx + 1})"
+            for idx in range(count)
+        ]
+
+    saved_urls: List[str] = []
+
+    if provider == "openai":
+        try:
+            api_key = get_project_ai_key(project, "openai")
+            if not api_key:
+                raise ValueError("OpenAI API key is not configured for this client.")
+            from openai import OpenAI
+
+            client = OpenAI(api_key=api_key)
+            size = "1024x1536" if post_type == "reel" else "1024x1024"
+            for idx, variant_prompt in enumerate(prompts_to_gen):
+                resp = None
+                last_err = None
+                for img_model in ["gpt-image-2", "gpt-image-1", "dall-e-3"]:
+                    try:
+                        resp = client.images.generate(
+                            model=img_model,
+                            prompt=variant_prompt,
+                            n=1,
+                            size="1024x1792" if (img_model == "dall-e-3" and post_type == "reel") else size,
+                        )
+                        break
+                    except Exception as exc:
+                        last_err = exc
+                if resp is None:
+                    raise last_err
+                item = resp.data[0]
+                if getattr(item, "b64_json", None):
+                    raw = base64.b64decode(item.b64_json)
+                elif getattr(item, "url", None):
+                    raw = httpx.get(item.url, timeout=60.0).content
+                else:
+                    raise RuntimeError("OpenAI returned no image data.")
+                saved_urls.append(_save_image_bytes(raw, project_id, f"post{post_id}_v{start_index + idx + 1}"))
+            return saved_urls
+        except Exception:
+            if _allow_fallback and get_project_ai_key(project, "gemini"):
+                saved_urls.clear()
+                return generate_images_for_post(
+                    project=project,
+                    project_id=project_id,
+                    post_id=post_id,
+                    provider="gemini",
+                    topic_prompt=topic_prompt,
+                    brand_voice=brand_voice,
+                    post_type=post_type,
+                    count=count,
+                    start_index=start_index,
+                    _allow_fallback=False,
+                )
+            raise
+
+    # Gemini (gemini-2.5-flash-image)
+    api_key = get_project_ai_key(project, "gemini")
+    if not api_key:
+        raise ValueError("Gemini API key is not configured for this client.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    try:
+        for idx, variant_prompt in enumerate(prompts_to_gen):
+            resp = client.models.generate_content(
+                model="gemini-2.5-flash-image",
+                contents=f"{variant_prompt} (aspect ratio {aspect})",
+                config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+            )
+            raw = next(
+                (p.inline_data.data for p in resp.candidates[0].content.parts if getattr(p, "inline_data", None)),
+                None,
+            )
+            if not raw:
+                raise RuntimeError("Gemini returned no image data.")
+            saved_urls.append(
+                _save_image_bytes(raw, project_id, f"post{post_id}_v{start_index + idx + 1}", strip_corner_watermark=True)
+            )
+        return saved_urls
+    except Exception:
+        if _allow_fallback and get_project_ai_key(project, "openai"):
+            saved_urls.clear()
+            return generate_images_for_post(
+                project=project,
+                project_id=project_id,
+                post_id=post_id,
+                provider="openai",
+                topic_prompt=topic_prompt,
+                brand_voice=brand_voice,
+                post_type=post_type,
+                count=count,
+                start_index=start_index,
+                _allow_fallback=False,
+            )
+        raise

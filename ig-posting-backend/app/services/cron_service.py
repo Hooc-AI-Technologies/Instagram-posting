@@ -1,0 +1,238 @@
+from datetime import datetime, timezone
+from apscheduler.schedulers.background import BackgroundScheduler
+from pymongo.database import Database
+
+from app.config import settings
+from app.database import db as mongo_db, get_project_posts_col, next_seq
+from app.services.ai_service import generate_caption_and_hashtags, generate_images_for_post
+from app.services.ig_service import publish_to_instagram
+
+scheduler = BackgroundScheduler()
+
+
+def _add_log(db: Database, cron_name: str, status: str, message: str, project_id=None, post_id=None):
+    db.cron_logs.insert_one(
+        {
+            "id": next_seq("cron_logs"),
+            "cron_name": cron_name,
+            "status": status,
+            "message": message,
+            "project_id": project_id,
+            "post_id": post_id,
+            "created_at": datetime.now(timezone.utc),
+        }
+    )
+
+
+def run_generation_cron() -> dict:
+    """Cron 1: Generates 5 AI image copies (+ caption/hashtags if blank) across every client's collection."""
+    processed = 0
+    errors = 0
+    for project in mongo_db.projects.find():
+        col = get_project_posts_col(project)
+        items = list(col.find({"status": "NEEDS_GENERATION"}).sort("scheduled_at", 1))
+        for item in items:
+            try:
+                caption = (item.get("caption") or "").strip()
+                hashtags = (item.get("hashtags") or "").strip()
+                if not caption or not hashtags:
+                    gen_cap, gen_tags = generate_caption_and_hashtags(
+                        project=project,
+                        provider=item.get("ai_provider", "gemini"),
+                        topic_prompt=item.get("topic_prompt", ""),
+                        brand_voice=project.get("brand_voice", ""),
+                        default_hashtags=project.get("default_hashtags", ""),
+                        post_type=item.get("post_type", "photo"),
+                    )
+                    if not caption:
+                        caption = gen_cap
+                    if not hashtags:
+                        hashtags = gen_tags
+
+                urls = generate_images_for_post(
+                    project=project,
+                    project_id=project["id"],
+                    post_id=item["id"],
+                    provider=item.get("ai_provider", "openai"),
+                    topic_prompt=item.get("topic_prompt", ""),
+                    brand_voice=project.get("brand_voice", ""),
+                    post_type=item.get("post_type", "photo"),
+                    count=3,
+                )
+                col.update_one(
+                    {"id": item["id"]},
+                    {
+                        "$set": {
+                            "caption": caption,
+                            "hashtags": hashtags,
+                            "generated_options": urls,
+                            "status": "PENDING_APPROVAL",
+                            "error_message": "",
+                            "updated_at": datetime.now(timezone.utc),
+                        }
+                    },
+                )
+                processed += 1
+                _add_log(
+                    mongo_db,
+                    "generator",
+                    "success",
+                    f"Generated 5 {item.get('ai_provider')} copies for '{project['name']}' (Post #{item['id']}).",
+                    project_id=project["id"],
+                    post_id=item["id"],
+                )
+            except Exception as exc:
+                errors += 1
+                col.update_one(
+                    {"id": item["id"]},
+                    {"$set": {"error_message": str(exc), "updated_at": datetime.now(timezone.utc)}},
+                )
+                _add_log(
+                    mongo_db,
+                    "generator",
+                    "error",
+                    f"Generation failed for Post #{item['id']}: {exc}",
+                    project_id=project["id"],
+                    post_id=item["id"],
+                )
+    return {"processed": processed, "errors": errors}
+
+
+def _publish_one_item(project: dict, col, item: dict) -> bool:
+    col.update_one(
+        {"id": item["id"]},
+        {"$set": {"status": "PUBLISHING", "updated_at": datetime.now(timezone.utc)}},
+    )
+    try:
+        selected_media = item.get("selected_media", [])
+        media_id, permalink = publish_to_instagram(
+            project_id=project["id"],
+            username=project.get("ig_username", ""),
+            password_enc=project.get("ig_password_enc", ""),
+            post_type=item.get("post_type", "photo"),
+            media_urls=selected_media,
+            caption=item.get("caption", ""),
+            hashtags=item.get("hashtags", ""),
+            cover_image_url=item.get("cover_image_path", ""),
+        )
+        col.update_one(
+            {"id": item["id"]},
+            {
+                "$set": {
+                    "status": "PUBLISHED",
+                    "ig_media_id": media_id,
+                    "ig_permalink": permalink,
+                    "error_message": "",
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+        mongo_db.projects.update_one(
+            {"id": project["id"]},
+            {"$set": {"ig_status": "connected", "ig_last_error": ""}},
+        )
+        _add_log(
+            mongo_db,
+            "publisher",
+            "success",
+            f"Published {item.get('post_type')} to @{project.get('ig_username')} (Post #{item['id']}).",
+            project_id=project["id"],
+            post_id=item["id"],
+        )
+        return True
+    except Exception as exc:
+        col.update_one(
+            {"id": item["id"]},
+            {
+                "$set": {
+                    "status": "FAILED",
+                    "error_message": str(exc),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+        mongo_db.projects.update_one(
+            {"id": project["id"]},
+            {"$set": {"ig_last_error": str(exc)}},
+        )
+        _add_log(
+            mongo_db,
+            "publisher",
+            "error",
+            f"Publish failed for @{project.get('ig_username')} (Post #{item['id']}): {exc}",
+            project_id=project["id"],
+            post_id=item["id"],
+        )
+        return False
+
+
+def publish_single_post(project_id: int, post_id: int) -> None:
+    project = mongo_db.projects.find_one({"id": project_id})
+    if not project:
+        return
+    col = get_project_posts_col(project)
+    item = col.find_one({"id": post_id, "status": "APPROVED"})
+    if not item:
+        return
+    _publish_one_item(project, col, item)
+
+
+def schedule_post_publish(project_id: int, post_id: int, scheduled_at: datetime) -> None:
+    if scheduled_at.tzinfo is None:
+        scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    run_at = scheduled_at if scheduled_at > now else now
+    scheduler.add_job(
+        publish_single_post,
+        "date",
+        run_date=run_at,
+        args=[project_id, post_id],
+        id=f"publish_{project_id}_{post_id}",
+        replace_existing=True,
+    )
+
+
+def run_publishing_cron() -> dict:
+    """Safety-net publisher: publishes any APPROVED posts whose scheduled_at <= now."""
+    published = 0
+    errors = 0
+    now = datetime.now(timezone.utc)
+    for project in mongo_db.projects.find():
+        col = get_project_posts_col(project)
+        due_items = list(
+            col.find({"status": "APPROVED", "scheduled_at": {"$lte": now}}).sort("scheduled_at", 1)
+        )
+        for item in due_items:
+            if _publish_one_item(project, col, item):
+                published += 1
+            else:
+                errors += 1
+    return {"published": published, "errors": errors}
+
+
+def start_scheduler():
+    if not scheduler.running:
+        scheduler.add_job(
+            run_generation_cron,
+            "interval",
+            minutes=settings.CRON_GENERATOR_MINUTES,
+            id="cron_1_generator",
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            run_publishing_cron,
+            "interval",
+            minutes=settings.CRON_PUBLISHER_MINUTES,
+            id="cron_2_publisher",
+            replace_existing=True,
+        )
+        scheduler.start()
+        for project in mongo_db.projects.find():
+            col = get_project_posts_col(project)
+            for item in col.find({"status": "APPROVED"}):
+                schedule_post_publish(project["id"], item["id"], item["scheduled_at"])
+
+
+def stop_scheduler():
+    if scheduler.running:
+        scheduler.shutdown(wait=False)

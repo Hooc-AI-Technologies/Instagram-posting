@@ -1,0 +1,1788 @@
+import React, { useEffect, useState } from "react";
+import {
+  CheckSquare,
+  Calendar,
+  Upload,
+  History,
+  KeyRound,
+  Key,
+  Sparkles,
+  Check,
+  X,
+  RefreshCw,
+  Download,
+  FileSpreadsheet,
+  Instagram,
+  AlertTriangle,
+  CheckCircle2,
+  Trash2,
+  ExternalLink,
+  RotateCcw,
+  Pencil,
+  Eye,
+  EyeOff,
+  Pause,
+  Play,
+  Square,
+} from "lucide-react";
+import { api, apiUrl, mediaUrl } from "../api";
+import { signInWithGooglePopup } from "../firebase";
+
+function ApprovalCard({ post, project, canApprove, onAction }) {
+  const options = post.generated_options || [];
+  const [selected, setSelected] = useState(
+    post.selected_media?.length
+      ? post.selected_media
+      : post.post_type === "carousel"
+      ? options.slice(0, post.carousel_slides || 3)
+      : options.length
+      ? [options[0]]
+      : []
+  );
+  const [caption, setCaption] = useState(post.caption || "");
+  const [hashtags, setHashtags] = useState(post.hashtags || "");
+  const [rejectReason, setRejectReason] = useState("");
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  function toggleMedia(url) {
+    if (post.post_type === "carousel") {
+      setSelected((prev) =>
+        prev.includes(url) ? prev.filter((u) => u !== url) : [...prev, url]
+      );
+    } else {
+      setSelected([url]);
+    }
+  }
+
+  async function handleApprove() {
+    if (selected.length === 0) return alert("Select at least one image/video first.");
+    setBusy(true);
+    try {
+      await api.approvePost(post.id, {
+        selected_media: selected,
+        caption,
+        hashtags,
+      });
+      await onAction();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGenerateMore() {
+    setBusy(true);
+    try {
+      await api.generateMore(post.id);
+      await onAction();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleManualReplace(e) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setBusy(true);
+    try {
+      await api.uploadPostMedia(post.id, files);
+      await onAction();
+    } finally {
+      setBusy(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleRegenerate() {
+    setBusy(true);
+    try {
+      await api.regeneratePost(post.id);
+      await onAction();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReject() {
+    setBusy(true);
+    try {
+      await api.rejectPost(post.id, rejectReason);
+      setShowRejectBox(false);
+      await onAction();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="flex items-center gap-2">
+          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+            {post.post_type}
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600">
+            {post.source_mode === "ai" ? `AI (${post.ai_provider})` : "Manual Upload"}
+          </span>
+          <span className="text-xs text-slate-500">
+            Scheduled: {new Date(post.scheduled_at).toLocaleString()}
+          </span>
+        </div>
+        <span className="text-xs text-slate-400">
+          Post #{post.id} {post.created_by_name ? `• by ${post.created_by_name}` : ""}
+        </span>
+      </div>
+
+      {post.topic_prompt && (
+        <div className="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+          <span className="font-semibold text-slate-800">Prompt / Brief:</span> {post.topic_prompt}
+        </div>
+      )}
+
+      <div>
+        <div className="text-xs font-medium text-slate-700 mb-2">
+          {post.post_type === "carousel"
+            ? `Select ${post.carousel_slides || 3} slides for Carousel (${selected.length}/${post.carousel_slides || 3} selected):`
+            : `Select 1 winning copy to approve (${options.length} generated):`}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {options.map((url, idx) => {
+            const isSelected = selected.includes(url);
+            const isVideo = url.endsWith(".mp4") || url.endsWith(".mov") || url.endsWith(".webm");
+            return (
+              <div
+                key={url}
+                onClick={() => toggleMedia(url)}
+                className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition aspect-square bg-slate-100 ${
+                  isSelected
+                    ? "border-emerald-500 ring-2 ring-emerald-500/25"
+                    : "border-slate-200 hover:border-slate-400"
+                }`}
+              >
+                {isVideo ? (
+                  <video src={mediaUrl(url)} className="w-full h-full object-cover" controls />
+                ) : (
+                  <img src={mediaUrl(url)} alt={`Option ${idx + 1}`} className="w-full h-full object-cover" />
+                )}
+                <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
+                  #{idx + 1}
+                </div>
+                {isSelected && (
+                  <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow">
+                    <Check className="w-3.5 h-3.5" />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Caption ({caption.length}/2200)
+            </label>
+            <textarea
+              rows={4}
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Hashtags</label>
+            <textarea
+              rows={2}
+              value={hashtags}
+              onChange={(e) => setHashtags(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex flex-col justify-between">
+          <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
+            <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center text-[10px] font-bold">
+              {(project.ig_username || project.name)[0]?.toUpperCase()}
+            </div>
+            <span className="text-xs font-semibold text-slate-900">
+              @{project.ig_username || "client_account"}
+            </span>
+          </div>
+          <div className="py-2 text-xs text-slate-700 whitespace-pre-wrap line-clamp-5">
+            <span className="font-semibold text-slate-900 mr-1.5">
+              {project.ig_username || "client_account"}
+            </span>
+            {caption || <span className="text-slate-400 italic">No caption yet...</span>}
+            {hashtags && <div className="text-indigo-600 mt-1">{hashtags}</div>}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700">
+          <Upload className="w-3.5 h-3.5" /> Upload Manual
+          <input
+            type="file"
+            multiple={post.post_type === "carousel"}
+            accept={post.post_type === "reel" ? "video/*" : "image/*,video/*"}
+            onChange={handleManualReplace}
+            className="hidden"
+          />
+        </label>
+        {post.source_mode === "ai" && options.length < 5 && (
+          <button
+            onClick={handleGenerateMore}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-medium text-indigo-700 border border-indigo-200 disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Generate {5 - options.length} More
+          </button>
+        )}
+        {post.source_mode === "ai" && (
+          <button
+            onClick={handleRegenerate}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 disabled:opacity-50"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Regenerate
+          </button>
+        )}
+        {canApprove ? (
+          <>
+            <button
+              onClick={() => setShowRejectBox((v) => !v)}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-xs font-medium text-rose-700 border border-rose-200 disabled:opacity-50"
+            >
+              <X className="w-3.5 h-3.5" /> Reject
+            </button>
+            <button
+              onClick={handleApprove}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+            >
+              <Check className="w-4 h-4" /> Approve for Auto-Post
+            </button>
+          </>
+        ) : (
+          <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-medium">
+            Waiting for Admin Approval
+          </span>
+        )}
+      </div>
+
+      {showRejectBox && canApprove && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row gap-2">
+          <input
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="Reason for rejection (sent to Content Creator)..."
+            className="flex-1 px-3 py-2 rounded-lg bg-white border border-rose-200 text-xs text-slate-900"
+          />
+          <button
+            onClick={handleReject}
+            disabled={busy}
+            className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white"
+          >
+            Confirm Reject
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ProjectWorkspace({ project, currentUser, onRefreshProjects }) {
+  const canApprove = currentUser?.role === "super_admin" || currentUser?.role === "admin";
+  const [tab, setTab] = useState("approval");
+  const [posts, setPosts] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const [calDate, setCalDate] = useState("");
+  const [calType, setCalType] = useState("photo");
+  const [calProvider, setCalProvider] = useState("openai");
+  const [calPrompt, setCalPrompt] = useState("");
+  const [calCaption, setCalCaption] = useState("");
+  const [calHashtags, setCalHashtags] = useState("");
+
+  const [manDate, setManDate] = useState("");
+  const [manType, setManType] = useState("photo");
+  const [manCaption, setManCaption] = useState("");
+  const [manHashtags, setManHashtags] = useState("");
+  const [manFiles, setManFiles] = useState([]);
+  const [manCover, setManCover] = useState(null);
+  const [selectedHistoryPost, setSelectedHistoryPost] = useState(null);
+  const [previewSlide, setPreviewSlide] = useState(0);
+  const [editingHistory, setEditingHistory] = useState(false);
+  const [editHistCaption, setEditHistCaption] = useState("");
+  const [editHistHashtags, setEditHistHashtags] = useState("");
+  const [editHistDate, setEditHistDate] = useState("");
+
+  const [igProfile, setIgProfile] = useState(null);
+  const [profileRequests, setProfileRequests] = useState([]);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [profFullName, setProfFullName] = useState("");
+  const [profBio, setProfBio] = useState("");
+  const [profUrl, setProfUrl] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [igUser, setIgUser] = useState(project.ig_username || "");
+  const [igPass, setIgPass] = useState("");
+  const [ig2fa, setIg2fa] = useState("");
+  const [brandVoice, setBrandVoice] = useState(project.brand_voice || "");
+  const [defaultHashtags, setDefaultHashtags] = useState(project.default_hashtags || "");
+  const [geminiKey, setGeminiKey] = useState("");
+  const [openaiKey, setOpenaiKey] = useState("");
+  const [revealed, setRevealed] = useState({}); // { gemini_api_key: string, openai_api_key: string, ig_password: string }
+
+  async function loadPosts() {
+    setLoading(true);
+    try {
+      const list = await api.listPosts(project.id);
+      setPosts(list);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setIgUser(project.ig_username || "");
+    setIgPass("");
+    setIg2fa("");
+    setBrandVoice(project.brand_voice || "");
+    setDefaultHashtags(project.default_hashtags || "");
+    setGeminiKey("");
+    setOpenaiKey("");
+    setRevealed({});
+    setSelectedHistoryPost(null);
+    setEditingHistory(false);
+    setIgProfile(null);
+    loadPosts();
+  }, [project.id]);
+
+  async function refreshAll() {
+    await Promise.all([loadPosts(), onRefreshProjects()]);
+  }
+
+  async function handleAddCalendarRow(e) {
+    e.preventDefault();
+    setError("");
+    setNotice("");
+    try {
+      await api.addCalendarRow(project.id, {
+        scheduled_at: new Date(calDate).toISOString(),
+        post_type: calType,
+        topic_prompt: calPrompt,
+        ai_provider: calProvider,
+        caption: calCaption,
+        hashtags: calHashtags,
+      });
+      setCalPrompt("");
+      setCalCaption("");
+      setCalHashtags("");
+      setNotice("Calendar entry added.");
+      await refreshAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSheetImport(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.importCalendarSheet(project.id, file);
+      setNotice(`Imported ${res.length} calendar rows from "${file.name}".`);
+      await refreshAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      e.target.value = "";
+    }
+  }
+
+  async function handleGenerateOne(postId) {
+    setError("");
+    setNotice("Generating 5 AI copies...");
+    try {
+      await api.generateNow(postId);
+      setNotice("Generated 5 AI copies! Moved to Approval Queue.");
+      await refreshAll();
+    } catch (err) {
+      setNotice("");
+      setError(err.message);
+    }
+  }
+
+  async function handleManualUpload(e) {
+    e.preventDefault();
+    if (!manFiles.length) return setError("Please select media file(s).");
+    setError("");
+    setNotice("");
+    const fd = new FormData();
+    fd.append("scheduled_at", new Date(manDate).toISOString());
+    fd.append("post_type", manType);
+    fd.append("caption", manCaption);
+    fd.append("hashtags", manHashtags);
+    for (const f of manFiles) fd.append("files", f);
+    if (manCover) fd.append("cover_image", manCover);
+
+    try {
+      await api.uploadManualPost(project.id, fd);
+      setManCaption("");
+      setManHashtags("");
+      setManFiles([]);
+      setManCover(null);
+      setNotice("Manual post uploaded to Approval Queue.");
+      await refreshAll();
+      setTab("approval");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSaveIg(e) {
+    e.preventDefault();
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api.saveIgCredentials(project.id, {
+        ig_username: igUser,
+        ig_password: igPass,
+        verification_code: ig2fa || null,
+      });
+      setIgPass("");
+      setIg2fa("");
+      if (updated.ig_status === "connected") {
+        setNotice(`Connected to @${updated.ig_username} and saved session!`);
+      } else {
+        setError(updated.ig_last_error || `Status: ${updated.ig_status}`);
+      }
+      await onRefreshProjects();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSaveBrand(e) {
+    e.preventDefault();
+    await api.updateProject(project.id, {
+      brand_voice: brandVoice,
+      default_hashtags: defaultHashtags,
+    });
+    setNotice("Brand voice & default hashtags saved.");
+    await onRefreshProjects();
+  }
+
+  async function handleToggleReveal(field) {
+    if (revealed[field]) {
+      setRevealed((prev) => {
+        const copy = { ...prev };
+        delete copy[field];
+        return copy;
+      });
+      return;
+    }
+    setError("");
+    try {
+      const idToken = await signInWithGooglePopup();
+      const res = await api.revealSecret(project.id, idToken, field);
+      setRevealed((prev) => ({ ...prev, [field]: res.value || "" }));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSaveAiKeys(e) {
+    e.preventDefault();
+    setError("");
+    setNotice("");
+    const body = {};
+    if (geminiKey.trim()) body.gemini_api_key = geminiKey.trim();
+    if (openaiKey.trim()) body.openai_api_key = openaiKey.trim();
+    await api.saveProjectAiKeys(project.id, body);
+    setGeminiKey("");
+    setOpenaiKey("");
+    setRevealed((prev) => ({ ...prev, gemini_api_key: undefined, openai_api_key: undefined }));
+    setNotice(`Encrypted AI API keys saved for ${project.name}.`);
+    await onRefreshProjects();
+  }
+
+  const pendingPosts = posts.filter((p) => p.status === "PENDING_APPROVAL");
+  const calendarPosts = posts.filter((p) => p.status === "NEEDS_GENERATION" || p.status === "PAUSED");
+  const activeGenCount = posts.filter((p) => p.status === "NEEDS_GENERATION").length;
+  const pausedCount = posts.filter((p) => p.status === "PAUSED").length;
+
+  useEffect(() => {
+    if (activeGenCount === 0) return;
+    const timer = setInterval(() => {
+      loadPosts();
+      onRefreshProjects();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [activeGenCount, project.id]);
+  const rejectedPosts = posts.filter((p) => p.status === "REJECTED");
+  const historyPosts = posts.filter((p) =>
+    ["APPROVED", "PUBLISHING", "PUBLISHED", "FAILED", "REJECTED"].includes(p.status)
+  );
+
+  async function loadIgProfile() {
+    setLoadingProfile(true);
+    setError("");
+    try {
+      const [data, reqs] = await Promise.all([
+        api.getIgProfile(project.id),
+        api.listIgProfileRequests(project.id),
+      ]);
+      setIgProfile(data);
+      setProfileRequests(reqs);
+      setProfFullName(data.full_name || "");
+      setProfBio(data.biography || "");
+      setProfUrl(data.external_url || "");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingProfile(false);
+    }
+  }
+
+  useEffect(() => {
+    setNotice("");
+    setError("");
+    if (tab === "profile" && !igProfile && !loadingProfile) {
+      loadIgProfile();
+    }
+  }, [tab, project.id]);
+
+  useEffect(() => {
+    if (!notice && !error) return;
+    const t = setTimeout(() => {
+      setNotice("");
+      setError("");
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [notice, error]);
+
+  const navItems = [
+    { id: "approval", label: "Approval Queue", icon: CheckSquare, count: pendingPosts.length },
+    { id: "calendar", label: "Content Calendar", icon: Calendar, count: calendarPosts.length },
+    { id: "manual", label: "Manual Upload", icon: Upload },
+    { id: "history", label: "Scheduled & Logs", icon: History, count: historyPosts.length },
+    { id: "profile", label: "IG Profile", icon: Instagram },
+    ...(canApprove ? [{ id: "credentials", label: "IG & AI Keys", icon: KeyRound }] : []),
+  ];
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col md:flex-row gap-6">
+      <aside className="w-full md:w-64 shrink-0 space-y-4">
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
+          <div className="text-sm font-bold text-slate-900 truncate">{project.name}</div>
+          <div className="text-xs text-slate-500 truncate mt-0.5">
+            {project.ig_username ? `@${project.ig_username}` : "No IG linked"}
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            {project.ig_status === "connected" ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Connected
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600">
+                <AlertTriangle className="w-3.5 h-3.5" /> {project.ig_status}
+              </span>
+            )}
+            <button
+              onClick={() => api.exportProjectData(project.id, `${project.slug}_data.json`)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-medium text-slate-700"
+              title="Download this client's MongoDB data"
+            >
+              <Download className="w-3 h-3" /> Export Data
+            </button>
+          </div>
+        </div>
+
+        <nav className="space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
+                  active
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent hover:border-slate-200"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon className="w-4 h-4" />
+                  {item.label}
+                </span>
+                {typeof item.count === "number" && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      active ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      <div className="flex-1 min-w-0 space-y-5">
+        {notice && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center justify-between">
+            <span>{notice}</span>
+            <button onClick={() => setNotice("")}><X className="w-3.5 h-3.5" /></button>
+          </div>
+        )}
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+            <span>{error}</span>
+            <button onClick={() => setError("")}><X className="w-3.5 h-3.5" /></button>
+          </div>
+        )}
+
+        {tab === "approval" && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">Approval Queue</h2>
+              <button
+                onClick={refreshAll}
+                className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900 font-medium"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+              </button>
+            </div>
+            {pendingPosts.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+                No posts waiting for approval. Add rows in <b>Content Calendar</b> or upload in <b>Manual Upload</b>.
+              </div>
+            ) : (
+              pendingPosts.map((post) => (
+                <ApprovalCard
+                  key={post.id}
+                  post={post}
+                  project={project}
+                  canApprove={canApprove}
+                  onAction={refreshAll}
+                />
+              ))
+            )}
+
+            {rejectedPosts.length > 0 && (
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-rose-700 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4" />
+                    Rejected Posts ({rejectedPosts.length}) — Action Required
+                  </div>
+                  {currentUser?.role === "super_admin" && (
+                    <button
+                      onClick={async () => {
+                        if (!confirm("Clear all rejected posts?")) return;
+                        await api.clearRejected(project.id);
+                        await refreshAll();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
+                    >
+                      <Trash2 className="w-3 h-3" /> Clear All
+                    </button>
+                  )}
+                </div>
+                {rejectedPosts.map((rp) => (
+                  <div key={rp.id} className="p-3 rounded-xl bg-white border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-semibold text-slate-900">Post #{rp.id} ({rp.post_type})</span>
+                      <p className="text-rose-600 mt-0.5">{rp.rejection_reason || "Rejected by Admin"}</p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        await api.resubmitPost(rp.id, {});
+                        await refreshAll();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+                    >
+                      Resubmit for Approval
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "calendar" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                  Content Calendar Sheet (CSV / XLSX)
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={apiUrl("/calendar/template")}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                >
+                  <Download className="w-3.5 h-3.5" /> Sample CSV
+                </a>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">
+                  <Upload className="w-3.5 h-3.5" /> Import Sheet
+                  <input type="file" accept=".csv,.xlsx,.xls" onChange={handleSheetImport} className="hidden" />
+                </label>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleAddCalendarRow}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
+            >
+              <h3 className="text-sm font-semibold text-slate-900">Add Calendar Entry Manually</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Scheduled Date & Time *</label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={calDate}
+                    onChange={(e) => setCalDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Post Type</label>
+                  <select
+                    value={calType}
+                    onChange={(e) => setCalType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  >
+                    <option value="photo">Single Photo</option>
+                    <option value="carousel">Carousel</option>
+                    <option value="reel">Reel</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">AI Provider (5 Copies)</label>
+                  <select
+                    value={calProvider}
+                    onChange={(e) => setCalProvider(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  >
+                    <option value="gemini">Google Gemini (Imagen 3)</option>
+                    <option value="openai">OpenAI (GPT Image)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Visual Prompt / Topic *</label>
+                <input
+                  required
+                  value={calPrompt}
+                  onChange={(e) => setCalPrompt(e.target.value)}
+                  placeholder="Describe the image/visual to generate 5 variations for..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  value={calCaption}
+                  onChange={(e) => setCalCaption(e.target.value)}
+                  placeholder="Caption (optional — leave blank for AI)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+                <input
+                  value={calHashtags}
+                  onChange={(e) => setCalHashtags(e.target.value)}
+                  placeholder="Hashtags (optional — leave blank for AI)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                >
+                  Add to Calendar
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  {activeGenCount > 0 && (
+                    <RefreshCw className="w-4 h-4 text-indigo-600 animate-spin" />
+                  )}
+                  Generating Queue ({calendarPosts.length})
+                </h3>
+                {calendarPosts.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    {activeGenCount > 0 && (
+                      <button
+                        onClick={async () => {
+                          await api.pauseGeneration(project.id);
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-medium"
+                      >
+                        <Pause className="w-3.5 h-3.5" /> Pause All
+                      </button>
+                    )}
+                    {pausedCount > 0 && (
+                      <button
+                        onClick={async () => {
+                          await api.resumeGeneration(project.id);
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium"
+                      >
+                        <Play className="w-3.5 h-3.5" /> Resume All
+                      </button>
+                    )}
+                    {canApprove && (
+                      <button
+                        onClick={async () => {
+                          if (!confirm("Stop and remove all queued items?")) return;
+                          await api.clearGeneration(project.id);
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium"
+                      >
+                        <Square className="w-3.5 h-3.5" /> Stop &amp; Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {calendarPosts.map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-indigo-600 uppercase">{p.post_type}</span>
+                      {p.status === "PAUSED" && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
+                          PAUSED
+                        </span>
+                      )}
+                      <span className="text-slate-300">•</span>
+                      <span className="text-slate-700">{new Date(p.scheduled_at).toLocaleString()}</span>
+                      <span className="text-slate-300">•</span>
+                      <span className="text-slate-500">{p.ai_provider}</span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1 truncate">{p.topic_prompt}</p>
+                    {p.error_message && (
+                      <p className="text-[11px] text-rose-600 mt-1">{p.error_message}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {p.status === "PAUSED" ? (
+                      <button
+                        onClick={async () => {
+                          await api.resumePost(p.id);
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium"
+                      >
+                        <Play className="w-3.5 h-3.5" /> Resume
+                      </button>
+                    ) : (
+                      <button
+                        onClick={async () => {
+                          await api.pausePost(p.id);
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-medium"
+                      >
+                        <Pause className="w-3.5 h-3.5" /> Pause
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleGenerateOne(p.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" /> Generate Now
+                    </button>
+                    {canApprove && (
+                      <button
+                        onClick={async () => {
+                          await api.deletePost(p.id);
+                          await refreshAll();
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "manual" && (
+          <form
+            onSubmit={handleManualUpload}
+            className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+          >
+            <h2 className="text-lg font-bold text-slate-900">Upload Photo, Carousel, or Reel</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Scheduled Date & Time *</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={manDate}
+                  onChange={(e) => setManDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Post Type</label>
+                <select
+                  value={manType}
+                  onChange={(e) => setManType(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                >
+                  <option value="photo">Single Photo</option>
+                  <option value="carousel">Carousel (2-10 files)</option>
+                  <option value="reel">Reel (Video)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">
+                Media File(s) * {manType === "carousel" ? "(select multiple)" : ""}
+              </label>
+              <input
+                type="file"
+                required
+                multiple={manType === "carousel"}
+                accept={manType === "reel" ? "video/*" : "image/*,video/*"}
+                onChange={(e) => setManFiles(Array.from(e.target.files || []))}
+                className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-indigo-600 file:text-white file:text-xs"
+              />
+            </div>
+
+            {manType === "reel" && (
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Reel Cover Image (optional)</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => setManCover(e.target.files?.[0] || null)}
+                  className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-200 file:text-slate-700 file:text-xs"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Caption</label>
+              <textarea
+                rows={4}
+                value={manCaption}
+                onChange={(e) => setManCaption(e.target.value)}
+                placeholder="Write your Instagram caption..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Hashtags</label>
+              <input
+                value={manHashtags}
+                onChange={(e) => setManHashtags(e.target.value)}
+                placeholder="#brand #reels #instagram"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+              >
+                Send to Approval Queue
+              </button>
+            </div>
+          </form>
+        )}
+
+        {tab === "history" && (
+          selectedHistoryPost ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={() => setSelectedHistoryPost(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-medium text-slate-700"
+                >
+                  ← Back to Scheduled &amp; Logs
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-500">Post #{selectedHistoryPost.id}</span>
+                  {canApprove && (
+                    <>
+                      <button
+                        onClick={() => {
+                          if (!editingHistory) {
+                            setEditHistCaption(selectedHistoryPost.caption || "");
+                            setEditHistHashtags(selectedHistoryPost.hashtags || "");
+                            const d = new Date(selectedHistoryPost.scheduled_at);
+                            const localIso = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+                              .toISOString()
+                              .slice(0, 16);
+                            setEditHistDate(localIso);
+                          }
+                          setEditingHistory((v) => !v);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-medium text-slate-700"
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> {editingHistory ? "Cancel" : "Edit"}
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (!confirm("Delete this post?")) return;
+                          await api.deletePost(selectedHistoryPost.id);
+                          setSelectedHistoryPost(null);
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-xs font-medium text-rose-700"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {editingHistory && canApprove && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const updated = await api.updatePost(selectedHistoryPost.id, {
+                      caption: editHistCaption,
+                      hashtags: editHistHashtags,
+                      scheduled_at: editHistDate ? new Date(editHistDate).toISOString() : undefined,
+                    });
+                    setSelectedHistoryPost(updated);
+                    setEditingHistory(false);
+                    await refreshAll();
+                  }}
+                  className="max-w-lg mx-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+                >
+                  <div className="text-xs font-bold text-slate-900">Edit Post #{selectedHistoryPost.id}</div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">Scheduled Date &amp; Time</label>
+                    <input
+                      type="datetime-local"
+                      value={editHistDate}
+                      onChange={(e) => setEditHistDate(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">Caption</label>
+                    <textarea
+                      rows={3}
+                      value={editHistCaption}
+                      onChange={(e) => setEditHistCaption(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">Hashtags</label>
+                    <input
+                      value={editHistHashtags}
+                      onChange={(e) => setEditHistHashtags(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-indigo-700"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                    >
+                      Save Changes
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="max-w-lg mx-auto rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                {/* Instagram Post Header */}
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center text-xs font-bold">
+                      {(project.ig_username || project.name)[0]?.toUpperCase()}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        @{project.ig_username || "client_account"}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {selectedHistoryPost.status === "PUBLISHED" ? "Published" : "Scheduled"}:{" "}
+                        {new Date(selectedHistoryPost.scheduled_at).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-semibold text-[10px] ${
+                      selectedHistoryPost.status === "PUBLISHED"
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        : selectedHistoryPost.status === "APPROVED"
+                        ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                        : selectedHistoryPost.status === "FAILED"
+                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {selectedHistoryPost.status}
+                  </span>
+                </div>
+
+                {/* Media Viewer (Photo / Carousel / Reel) */}
+                {selectedHistoryPost.selected_media?.length > 0 && (
+                  <div className="relative bg-slate-950 aspect-square flex items-center justify-center">
+                    {(() => {
+                      const mediaList = selectedHistoryPost.selected_media;
+                      const currentUrl = mediaList[Math.min(previewSlide, mediaList.length - 1)];
+                      const isVideo =
+                        currentUrl.endsWith(".mp4") ||
+                        currentUrl.endsWith(".mov") ||
+                        currentUrl.endsWith(".webm");
+                      return isVideo ? (
+                        <video src={mediaUrl(currentUrl)} className="w-full h-full object-contain" controls />
+                      ) : (
+                        <img src={mediaUrl(currentUrl)} alt="" className="w-full h-full object-cover" />
+                      );
+                    })()}
+                    {selectedHistoryPost.selected_media.length > 1 && (
+                      <>
+                        <button
+                          onClick={() =>
+                            setPreviewSlide((s) =>
+                              s === 0 ? selectedHistoryPost.selected_media.length - 1 : s - 1
+                            )
+                          }
+                          className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 text-white text-xs font-bold flex items-center justify-center hover:bg-black/80"
+                        >
+                          ‹
+                        </button>
+                        <button
+                          onClick={() =>
+                            setPreviewSlide((s) =>
+                              (s + 1) % selectedHistoryPost.selected_media.length
+                            )
+                          }
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 text-white text-xs font-bold flex items-center justify-center hover:bg-black/80"
+                        >
+                          ›
+                        </button>
+                        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex gap-1.5">
+                          {selectedHistoryPost.selected_media.map((_, idx) => (
+                            <span
+                              key={idx}
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                idx === previewSlide ? "bg-white" : "bg-white/40"
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Full Caption & Hashtags */}
+                <div className="p-4 space-y-3 text-xs">
+                  <div className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                    <span className="font-bold text-slate-900 mr-1.5">
+                      @{project.ig_username || "client_account"}
+                    </span>
+                    {selectedHistoryPost.caption || <span className="text-slate-400 italic">No caption</span>}
+                  </div>
+                  {selectedHistoryPost.hashtags && (
+                    <div className="text-indigo-600 font-medium whitespace-pre-wrap">
+                      {selectedHistoryPost.hashtags}
+                    </div>
+                  )}
+                  {selectedHistoryPost.error_message && (
+                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
+                      {selectedHistoryPost.error_message}
+                    </div>
+                  )}
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                    <span className="uppercase text-[11px] font-semibold text-slate-500">
+                      Format: {selectedHistoryPost.post_type}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {selectedHistoryPost.ig_permalink && (
+                        <a
+                          href={selectedHistoryPost.ig_permalink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+                        >
+                          View on Instagram <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                      {selectedHistoryPost.status === "FAILED" && canApprove && (
+                        <button
+                          onClick={async () => {
+                            await api.retryPost(selectedHistoryPost.id);
+                            setSelectedHistoryPost(null);
+                            await refreshAll();
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-xs font-medium"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Retry
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+          <div className="space-y-3">
+            <h2 className="text-lg font-bold text-slate-900">Scheduled & Published Posts</h2>
+            {historyPosts.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+                No approved or published posts yet.
+              </div>
+            ) : (
+              historyPosts.map((p) => (
+                <div
+                  key={p.id}
+                  onClick={() => {
+                    setPreviewSlide(0);
+                    setSelectedHistoryPost(p);
+                  }}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-white hover:border-indigo-400 p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {p.selected_media?.[0] && (
+                      <img
+                        src={mediaUrl(p.selected_media[0])}
+                        alt=""
+                        className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${
+                            p.status === "PUBLISHED"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : p.status === "APPROVED"
+                              ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                              : p.status === "FAILED"
+                              ? "bg-rose-50 text-rose-700 border border-rose-200"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                        <span className="uppercase text-slate-500">{p.post_type}</span>
+                        <span className="text-slate-400">
+                          {new Date(p.scheduled_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 truncate mt-1 max-w-md">
+                        {p.caption || p.topic_prompt}
+                      </p>
+                      {p.error_message && (
+                        <p className="text-[11px] text-rose-600 mt-1">{p.error_message}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {canApprove && (
+                      <button
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (!confirm("Delete this post?")) return;
+                          await api.deletePost(p.id);
+                          await refreshAll();
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        title="Delete post"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    <span className="text-xs font-medium text-indigo-600">View Post →</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          )
+        )}
+
+        {tab === "profile" && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Instagram className="w-5 h-5 text-rose-500" />
+                Live Instagram Profile
+              </h2>
+              <button
+                onClick={loadIgProfile}
+                disabled={loadingProfile}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-medium text-slate-700"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingProfile ? "animate-spin" : ""}`} />
+                Refresh Profile
+              </button>
+            </div>
+
+            {loadingProfile && !igProfile ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+                Loading Instagram profile &amp; existing posts...
+              </div>
+            ) : igProfile ? (
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col sm:flex-row gap-6 items-start">
+                  <div className="flex flex-col items-center gap-2 shrink-0">
+                    <img
+                      src={mediaUrl(igProfile.profile_pic_url)}
+                      alt={igProfile.username}
+                      referrerPolicy="no-referrer"
+                      className="w-24 h-24 rounded-full object-cover border border-slate-200 bg-slate-100"
+                    />
+                    <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700">
+                      {canApprove ? "Change Photo" : "Request Photo Change"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          setSavingProfile(true);
+                          setError("");
+                          try {
+                            if (canApprove) {
+                              await api.uploadIgProfilePhoto(project.id, f);
+                              setNotice("Instagram profile photo updated.");
+                            } else {
+                              await api.requestIgProfilePhoto(project.id, f);
+                              setNotice("Profile photo change request sent to Admin for approval.");
+                            }
+                            await loadIgProfile();
+                          } catch (err) {
+                            setError(err.message);
+                          } finally {
+                            setSavingProfile(false);
+                            e.target.value = "";
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-4 w-full">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-base font-bold text-slate-900">@{igProfile.username}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                            {igProfile.is_private ? "Private" : "Public"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-4 mt-1 text-xs text-slate-600">
+                          <span><b>{igProfile.media_count}</b> posts</span>
+                          <span><b>{igProfile.follower_count}</b> followers</span>
+                          <span><b>{igProfile.following_count}</b> following</span>
+                        </div>
+                      </div>
+                      <a
+                        href={`https://www.instagram.com/${igProfile.username}/`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-indigo-600"
+                      >
+                        Public Profile <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setSavingProfile(true);
+                        setError("");
+                        try {
+                          if (canApprove) {
+                            const updated = await api.updateIgProfile(project.id, {
+                              full_name: profFullName,
+                              biography: profBio,
+                              external_url: profUrl,
+                            });
+                            setIgProfile(updated);
+                            setNotice("Instagram profile updated.");
+                          } else {
+                            await api.requestIgProfileChange(project.id, {
+                              full_name: profFullName,
+                              biography: profBio,
+                              external_url: profUrl,
+                            });
+                            setNotice("Profile change request sent to Admin for approval.");
+                            await loadIgProfile();
+                          }
+                        } catch (err) {
+                          setError(err.message);
+                        } finally {
+                          setSavingProfile(false);
+                        }
+                      }}
+                      className="space-y-3 pt-2 border-t border-slate-100"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">Full Name</label>
+                          <input
+                            value={profFullName}
+                            onChange={(e) => setProfFullName(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">Website / Link</label>
+                          <input
+                            value={profUrl}
+                            onChange={(e) => setProfUrl(e.target.value)}
+                            placeholder="https://..."
+                            className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Bio</label>
+                        <textarea
+                          rows={2}
+                          value={profBio}
+                          onChange={(e) => setProfBio(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={savingProfile}
+                          className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          {savingProfile
+                            ? "Submitting..."
+                            : canApprove
+                            ? "Save Profile"
+                            : "Request Profile Change"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+
+                {/* Pending Profile Change Requests */}
+                {profileRequests.filter((r) => r.status === "PENDING_APPROVAL").length > 0 && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+                    <div className="text-xs font-bold text-amber-800">
+                      Pending Profile Change Requests ({profileRequests.filter((r) => r.status === "PENDING_APPROVAL").length})
+                    </div>
+                    {profileRequests
+                      .filter((r) => r.status === "PENDING_APPROVAL")
+                      .map((r) => (
+                        <div
+                          key={r.id}
+                          className="rounded-xl bg-white border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="flex items-center gap-3">
+                            {r.photo_url && (
+                              <img
+                                src={mediaUrl(r.photo_url)}
+                                alt=""
+                                className="w-12 h-12 rounded-full object-cover border border-slate-200"
+                              />
+                            )}
+                            <div>
+                              <div className="font-semibold text-slate-900">
+                                Requested by {r.requested_by_name}
+                              </div>
+                              {r.photo_url ? (
+                                <div className="text-slate-600 mt-0.5">New Profile Photo</div>
+                              ) : (
+                                <div className="text-slate-600 mt-0.5 space-y-0.5">
+                                  <div><b>Name:</b> {r.full_name}</div>
+                                  <div><b>Bio:</b> {r.biography}</div>
+                                  {r.external_url && <div><b>Link:</b> {r.external_url}</div>}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          {canApprove ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={async () => {
+                                  await api.rejectIgProfileRequest(r.id);
+                                  await loadIgProfile();
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium"
+                              >
+                                Reject
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  setSavingProfile(true);
+                                  try {
+                                    await api.approveIgProfileRequest(r.id);
+                                    setNotice("Profile change approved and applied to Instagram.");
+                                    await loadIgProfile();
+                                  } catch (err) {
+                                    setError(err.message);
+                                  } finally {
+                                    setSavingProfile(false);
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                              >
+                                Approve &amp; Apply to IG
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
+                              Waiting for Admin Approval
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {/* Existing Instagram Posts Grid */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Existing Instagram Posts ({igProfile.posts?.length || 0})
+                  </h3>
+                  {igProfile.posts?.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
+                      No posts on this Instagram account yet.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {igProfile.posts.map((mp) => (
+                        <a
+                          key={mp.id}
+                          href={mp.permalink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                        >
+                          {mp.thumbnail_url ? (
+                            <img
+                              src={mp.thumbnail_url}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-105 transition"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                              Post
+                            </div>
+                          )}
+                          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition p-3 flex flex-col justify-between text-white text-xs">
+                            <p className="line-clamp-4">{mp.caption_text || "No caption"}</p>
+                            <div className="flex items-center gap-3 font-semibold text-[11px]">
+                              <span>♥ {mp.like_count}</span>
+                              <span>💬 {mp.comment_count}</span>
+                            </div>
+                          </div>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+        )}
+
+        {tab === "credentials" && canApprove && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <form
+              onSubmit={handleSaveIg}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
+            >
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Instagram className="w-5 h-5 text-rose-500" />
+                Client Instagram Login (Encrypted)
+              </h2>
+              {project.ig_last_error && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                  {project.ig_last_error}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Instagram Username (ID) *</label>
+                <input
+                  required
+                  value={igUser}
+                  onChange={(e) => setIgUser(e.target.value)}
+                  placeholder="client_ig_handle"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                  <span>Instagram Password {!project.ig_has_password && "*"}</span>
+                  {project.ig_has_password && (
+                    <span className="text-emerald-600 font-medium">Saved (encrypted)</span>
+                  )}
+                </label>
+                <div className="relative">
+                  <input
+                    type={revealed.ig_password ? "text" : "password"}
+                    required={!project.ig_has_password}
+                    value={revealed.ig_password ?? (igPass || (project.ig_has_password ? "••••••••••••••••" : ""))}
+                    onFocus={() => {
+                      if (!revealed.ig_password && !igPass && project.ig_has_password) setIgPass("");
+                    }}
+                    onChange={(e) => {
+                      setRevealed((p) => ({ ...p, ig_password: undefined }));
+                      setIgPass(e.target.value);
+                    }}
+                    placeholder="••••••••"
+                    className="w-full pl-3 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  />
+                  {project.ig_has_password && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleReveal("ig_password")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      title="Verify with Google to reveal password"
+                    >
+                      {revealed.ig_password ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">2FA Code (only if prompted)</label>
+                <input
+                  value={ig2fa}
+                  onChange={(e) => setIg2fa(e.target.value)}
+                  placeholder="6-digit code"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+              >
+                Save & Verify Instagram Session
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleSaveAiKeys}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4 flex flex-col justify-between"
+            >
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <Key className="w-5 h-5 text-indigo-600" />
+                    Client AI API Keys ({project.name})
+                  </h2>
+                  <span className="text-[11px] text-slate-500">
+                    Encrypted &amp; isolated
+                  </span>
+                </div>
+                <div>
+                  <label className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                    <span>Gemini API Key</span>
+                    <span className={project.gemini_configured ? "text-emerald-600 font-semibold" : "text-slate-400"}>
+                      {project.gemini_configured ? "Configured" : "Not Set"}
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={revealed.gemini_api_key ? "text" : "password"}
+                      value={revealed.gemini_api_key ?? (geminiKey || (project.gemini_configured ? "••••••••••••••••••••••••" : ""))}
+                      onChange={(e) => {
+                        setRevealed((p) => ({ ...p, gemini_api_key: undefined }));
+                        setGeminiKey(e.target.value);
+                      }}
+                      placeholder="AIza..."
+                      className="w-full pl-3 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                    />
+                    {project.gemini_configured && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleReveal("gemini_api_key")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                        title="Verify with Google to reveal key"
+                      >
+                        {revealed.gemini_api_key ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                    <span>OpenAI API Key</span>
+                    <span className={project.openai_configured ? "text-emerald-600 font-semibold" : "text-slate-400"}>
+                      {project.openai_configured ? "Configured" : "Not Set"}
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={revealed.openai_api_key ? "text" : "password"}
+                      value={revealed.openai_api_key ?? (openaiKey || (project.openai_configured ? "••••••••••••••••••••••••" : ""))}
+                      onChange={(e) => {
+                        setRevealed((p) => ({ ...p, openai_api_key: undefined }));
+                        setOpenaiKey(e.target.value);
+                      }}
+                      placeholder="sk-..."
+                      className="w-full pl-3 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                    />
+                    {project.openai_configured && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleReveal("openai_api_key")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                        title="Verify with Google to reveal key"
+                      >
+                        {revealed.openai_api_key ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+              >
+                Save Client AI Keys
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

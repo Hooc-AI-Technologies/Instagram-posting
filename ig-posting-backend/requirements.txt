@@ -1,0 +1,15 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pymongo[srv]==4.10.1
+pydantic==2.13.5
+pydantic-settings==2.7.1
+python-multipart==0.0.20
+cryptography==44.0.0
+apscheduler==3.11.0
+pandas==2.2.3
+openpyxl==3.1.5
+pillow==12.3.0
+instagrapi==3.1.0
+openai==1.58.1
+google-genai==1.2.0
+httpx==0.28.1

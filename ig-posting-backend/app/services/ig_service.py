@@ -1,0 +1,209 @@
+import time
+from pathlib import Path
+from typing import List, Optional, Tuple
+import httpx
+from instagrapi import Client
+from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
+from app.config import MEDIA_DIR, SESSIONS_DIR
+from app.crypto import decrypt_text
+
+
+def _session_file(project_id: int) -> Path:
+    return SESSIONS_DIR / f"project_{project_id}_session.json"
+
+
+def _resolve_media_path(media_url: str) -> Path:
+    # media_url looks like /media/project_1/generated/abc.jpg
+    rel = media_url.lstrip("/")
+    if rel.startswith("media/"):
+        rel = rel[len("media/"):]
+    path = MEDIA_DIR / rel
+    if not path.exists():
+        raise FileNotFoundError(f"Media file not found: {path}")
+    return path
+
+
+def _no_stdin_challenge_handler(username, choice):
+    raise ChallengeRequired(
+        f"Instagram sent a 6-digit verification code to your {choice}. Enter it in the 2FA/Code field and re-verify."
+    )
+
+
+def get_authenticated_client(
+    project_id: int,
+    username: str,
+    password_enc: str,
+    verification_code: Optional[str] = None,
+) -> Client:
+    if not username or not password_enc:
+        raise ValueError("Instagram username and password are required.")
+    password = decrypt_text(password_enc)
+    cl = Client()
+    cl.delay_range = [1, 3]
+    cl.challenge_code_handler = _no_stdin_challenge_handler
+    cl.password_encrypt = lambda pw: f"#PWD_INSTAGRAM:0:{int(time.time())}:{pw}"
+
+    sess_path = _session_file(project_id)
+    if sess_path.exists() and not verification_code:
+        try:
+            cl.load_settings(sess_path)
+            cl.login(username, password)
+            cl.get_timeline_feed()
+            cl.dump_settings(sess_path)
+            return cl
+        except Exception:
+            # Fall back to fresh login if cached session expired
+            cl = Client()
+            cl.delay_range = [1, 3]
+            cl.challenge_code_handler = _no_stdin_challenge_handler
+            cl.password_encrypt = lambda pw: f"#PWD_INSTAGRAM:0:{int(time.time())}:{pw}"
+
+    if verification_code:
+        cl.login(username, password, verification_code=verification_code.strip())
+    else:
+        cl.login(username, password)
+
+    cl.dump_settings(sess_path)
+    return cl
+
+
+def verify_ig_credentials(
+    project_id: int,
+    username: str,
+    password_enc: str,
+    verification_code: Optional[str] = None,
+) -> Tuple[str, str]:
+    if "@" in username:
+        return "error", "Use your Instagram handle/username (without @ or email), not an email address."
+    try:
+        get_authenticated_client(project_id, username, password_enc, verification_code)
+        return "connected", ""
+    except TwoFactorRequired:
+        return "challenge_required", "2FA verification code required."
+    except ChallengeRequired:
+        return "challenge_required", "Instagram security challenge required. Check your email/app and retry."
+    except Exception as exc:
+        return "error", str(exc)
+
+
+def publish_to_instagram(
+    project_id: int,
+    username: str,
+    password_enc: str,
+    post_type: str,
+    media_urls: List[str],
+    caption: str,
+    hashtags: str,
+    cover_image_url: str = "",
+) -> Tuple[str, str]:
+    if not media_urls:
+        raise ValueError("No media files selected for publishing.")
+
+    cl = get_authenticated_client(project_id, username, password_enc)
+    full_caption = f"{caption.strip()}\n\n{hashtags.strip()}".strip()
+    local_paths = [_resolve_media_path(u) for u in media_urls]
+
+    if post_type == "photo":
+        media = cl.photo_upload(local_paths[0], full_caption)
+    elif post_type == "carousel":
+        if len(local_paths) < 2:
+            media = cl.photo_upload(local_paths[0], full_caption)
+        else:
+            media = cl.album_upload(local_paths, full_caption)
+    elif post_type == "reel":
+        thumb = _resolve_media_path(cover_image_url) if cover_image_url else None
+        media = cl.clip_upload(local_paths[0], full_caption, thumbnail=thumb)
+    else:
+        raise ValueError(f"Unsupported post_type: {post_type}")
+
+    media_id = str(getattr(media, "pk", "") or getattr(media, "id", ""))
+    code = getattr(media, "code", "")
+    permalink = f"https://www.instagram.com/p/{code}/" if code else ""
+    return media_id, permalink
+
+
+def fetch_ig_profile_and_posts(
+    project_id: int, username: str, password_enc: str, amount: int = 18
+) -> dict:
+    cl = get_authenticated_client(project_id, username, password_enc)
+    acc = cl.account_info()
+    uinfo = cl.user_info(cl.user_id)
+    medias = cl.user_medias(cl.user_id, amount=amount)
+
+    posts = []
+    for m in medias:
+        thumb = ""
+        if getattr(m, "thumbnail_url", None):
+            thumb = str(m.thumbnail_url)
+        elif getattr(m, "resources", None):
+            thumb = str(getattr(m.resources[0], "thumbnail_url", "") or "")
+        code = getattr(m, "code", "")
+        posts.append(
+            {
+                "id": str(getattr(m, "pk", "") or getattr(m, "id", "")),
+                "code": code,
+                "permalink": f"https://www.instagram.com/p/{code}/" if code else "",
+                "thumbnail_url": thumb,
+                "caption_text": getattr(m, "caption_text", "") or "",
+                "like_count": getattr(m, "like_count", 0) or 0,
+                "comment_count": getattr(m, "comment_count", 0) or 0,
+                "media_type": getattr(m, "media_type", 1),
+                "taken_at": m.taken_at.isoformat() if getattr(m, "taken_at", None) else "",
+            }
+        )
+
+    raw_pic_url = str(
+        getattr(uinfo, "profile_pic_url_hd", "")
+        or getattr(uinfo, "profile_pic_url", "")
+        or getattr(acc, "profile_pic_url", "")
+        or ""
+    )
+    local_pic_url = raw_pic_url
+    if raw_pic_url:
+        try:
+            prof_dir = MEDIA_DIR / f"project_{project_id}" / "profile"
+            prof_dir.mkdir(parents=True, exist_ok=True)
+            resp = httpx.get(raw_pic_url, timeout=15.0, follow_redirects=True)
+            if resp.status_code == 200 and resp.content:
+                (prof_dir / "avatar_live.jpg").write_bytes(resp.content)
+                local_pic_url = f"/media/project_{project_id}/profile/avatar_live.jpg?v={int(time.time())}"
+        except Exception:
+            pass
+
+    return {
+        "username": getattr(uinfo, "username", username),
+        "full_name": getattr(acc, "full_name", "") or getattr(uinfo, "full_name", "") or "",
+        "biography": getattr(acc, "biography", "") or getattr(uinfo, "biography", "") or "",
+        "external_url": str(getattr(acc, "external_url", "") or getattr(uinfo, "external_url", "") or ""),
+        "profile_pic_url": local_pic_url,
+        "follower_count": getattr(uinfo, "follower_count", 0) or 0,
+        "following_count": getattr(uinfo, "following_count", 0) or 0,
+        "media_count": getattr(uinfo, "media_count", 0) or 0,
+        "is_private": bool(getattr(uinfo, "is_private", False)),
+        "posts": posts,
+    }
+
+
+def update_ig_profile_info(
+    project_id: int,
+    username: str,
+    password_enc: str,
+    full_name: str,
+    biography: str,
+    external_url: str,
+) -> dict:
+    cl = get_authenticated_client(project_id, username, password_enc)
+    cl.account_edit(
+        full_name=full_name,
+        biography=biography,
+        external_url=external_url,
+    )
+    return fetch_ig_profile_and_posts(project_id, username, password_enc, amount=12)
+
+
+def change_ig_profile_photo(
+    project_id: int, username: str, password_enc: str, local_photo_path: Path
+) -> str:
+    cl = get_authenticated_client(project_id, username, password_enc)
+    u = cl.account_change_picture(local_photo_path)
+    return str(getattr(u, "profile_pic_url", "") or "")
