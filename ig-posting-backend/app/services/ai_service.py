@@ -104,9 +104,15 @@ def _load_brand_logo_bytes(logo_url: str) -> bytes | None:
 
 def _clean_prompt_text(text: str) -> str:
     cleaned = re.sub(
-        r"\b(?:from\s+)?image_[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)\b",
-        "the provided brand logo",
+        r"(?:Top-left\s+(?:flat|small)\s+)?logo\s+mark\s+from\s+image_[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)\.?",
+        "",
         text or "",
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(?:from\s+)?image_[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)\b",
+        "",
+        cleaned,
         flags=re.IGNORECASE,
     )
     return re.sub(r"\s{2,}", " ", cleaned).strip()
@@ -284,16 +290,18 @@ def generate_images_for_post(
     brand_gist = (project.get("brand_gist") or "").strip()
     brand_colors = (project.get("brand_colors") or "").strip()
     logo_bytes = _load_brand_logo_bytes(project.get("brand_logo_url", ""))
+    clean_topic = _clean_prompt_text(topic_prompt)
     gist_parts = []
     if brand_gist:
         gist_parts.append(f"Brand context: {brand_gist}.")
-    if brand_colors and brand_colors not in brand_gist:
-        gist_parts.append(f"Use brand color palette: {brand_colors}.")
+    if brand_colors and "#" not in clean_topic and brand_colors not in brand_gist:
+        gist_parts.append(f"Color palette: {brand_colors}.")
     if logo_bytes:
-        gist_parts.append("Place the provided brand logo cleanly in the top-left corner.")
+        gist_parts.append(
+            "The attached image is the exact brand logo — do NOT alter, distort, or redesign it; preserve its exact icon, typography, and colors cleanly in the top-left corner."
+        )
     gist_prefix = (" ".join(gist_parts) + " ") if gist_parts else ""
-    quality_tail = "High-end commercial graphic design, crisp typography, clean layout, no distorted SVGs, no cheesy clip-art, no watermarks."
-    clean_topic = _clean_prompt_text(topic_prompt)
+    quality_tail = "Rich editorial social media infographic design, crisp bold sans-serif typography, clean vector UI cards and realistic 3D/editorial illustrations, balanced whitespace, high-contrast readable text, modern Swiss-editorial layout, no distorted SVGs, no gibberish text, no watermarks."
 
     if post_type == "carousel":
         slide_count, slide_prompts = extract_carousel_slides(clean_topic)
@@ -367,7 +375,10 @@ def generate_images_for_post(
                 else:
                     raise RuntimeError("OpenAI returned no image data.")
                 return _save_image_bytes(
-                    raw, project_id, f"post{post_id}_v{start_index + idx + 1}", story_9_16=(post_type == "story")
+                    raw,
+                    project_id,
+                    f"post{post_id}_v{start_index + idx + 1}",
+                    story_9_16=(post_type == "story"),
                 )
 
             with ThreadPoolExecutor(max_workers=min(len(prompts_to_gen), 9)) as pool:
