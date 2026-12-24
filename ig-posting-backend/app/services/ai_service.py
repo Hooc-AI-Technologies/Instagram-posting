@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import List, Tuple
 import httpx
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 from app.config import MEDIA_DIR
 from app.services.config_service import get_project_ai_key
 from app.services.s3_service import download_s3_url_bytes, upload_bytes_to_s3
@@ -24,6 +24,7 @@ def _save_image_bytes(
     prefix: str,
     strip_corner_watermark: bool = False,
     story_9_16: bool = False,
+    logo_bytes: bytes | None = None,
 ) -> str:
     out_dir = _project_media_dir(project_id)
     filename = f"{prefix}_{uuid.uuid4().hex[:10]}.jpg"
@@ -37,6 +38,43 @@ def _save_image_bytes(
         img = img.crop((0, 0, crop_w, crop_h)).resize((w, h), Image.Resampling.LANCZOS)
     if story_9_16:
         img = ImageOps.fit(img, (1080, 1920), method=Image.Resampling.LANCZOS)
+    if logo_bytes:
+        try:
+            logo = Image.open(BytesIO(logo_bytes)).convert("RGBA")
+            bbox = logo.getbbox()
+            if bbox:
+                logo = logo.crop(bbox)
+            w, h = img.size
+            max_w = int(w * 0.24)
+            max_h = int(h * 0.10)
+            scale = min(max_w / max(1, logo.width), max_h / max(1, logo.height))
+            new_size = (max(1, int(logo.width * scale)), max(1, int(logo.height * scale)))
+            logo = logo.resize(new_size, Image.Resampling.LANCZOS)
+            canvas = img.convert("RGBA")
+            pad = max(24, int(w * 0.032))
+            # Check top-left brightness; if dark, place a clean light pill behind the logo
+            sample_box = img.crop((pad, pad, min(w, pad + logo.width), min(h, pad + logo.height))).convert("L")
+            avg_luma = sum(sample_box.getdata()) / max(1, sample_box.width * sample_box.height)
+            if avg_luma < 145:
+                pill_pad_x = 14
+                pill_pad_y = 8
+                overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(overlay)
+                draw.rounded_rectangle(
+                    [
+                        pad - pill_pad_x,
+                        pad - pill_pad_y,
+                        pad + logo.width + pill_pad_x,
+                        pad + logo.height + pill_pad_y,
+                    ],
+                    radius=14,
+                    fill=(248, 250, 252, 240),
+                )
+                canvas = Image.alpha_composite(canvas, overlay)
+            canvas.alpha_composite(logo, dest=(pad, pad))
+            img = canvas.convert("RGB")
+        except Exception:
+            pass
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=92)
     jpeg_bytes = buf.getvalue()
@@ -297,7 +335,7 @@ def generate_images_for_post(
         gist_parts.append(f"Color palette: {brand_colors}.")
     if logo_bytes:
         gist_parts.append(
-            "CRITICAL: The attached image is the official brand logo. Do NOT redraw, alter, crop, recolor, or modify the logo's icon, shape, or text in ANY way — reproduce it 100% identically in the top-left corner."
+            "Leave a clean, empty, uncluttered space in the top-left corner (no logo, no icon, no text there) so the exact brand logo can be overlaid cleanly."
         )
     gist_prefix = (" ".join(gist_parts) + " ") if gist_parts else ""
     quality_tail = "Rich editorial social media infographic design, crisp bold sans-serif typography, clean vector UI cards and realistic 3D/editorial illustrations, balanced whitespace, high-contrast readable text, modern Swiss-editorial layout, no distorted SVGs, no gibberish text, no watermarks."
@@ -339,21 +377,6 @@ def generate_images_for_post(
                 for img_model in ["gpt-image-2", "gpt-image-1", "dall-e-3"]:
                     try:
                         target_size = "1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size
-                        if logo_bytes and img_model.startswith("gpt-image"):
-                            try:
-                                logo_file = BytesIO(logo_bytes)
-                                logo_file.name = "brand_logo.png"
-                                resp = client.images.edit(
-                                    model=img_model,
-                                    image=logo_file,
-                                    prompt=variant_prompt,
-                                    n=1,
-                                    size=target_size,
-                                    quality="high",
-                                )
-                                break
-                            except Exception:
-                                pass
                         kwargs = {
                             "model": img_model,
                             "prompt": variant_prompt,
@@ -380,6 +403,7 @@ def generate_images_for_post(
                     project_id,
                     f"post{post_id}_v{start_index + idx + 1}",
                     story_9_16=(post_type == "story"),
+                    logo_bytes=logo_bytes,
                 )
 
             for idx, vp in enumerate(prompts_to_gen):
@@ -410,14 +434,12 @@ def generate_images_for_post(
     from google.genai import types
 
     client = genai.Client(api_key=api_key)
-    logo_pil = Image.open(BytesIO(logo_bytes)) if logo_bytes else None
     try:
         for idx, variant_prompt in enumerate(prompts_to_gen):
             prompt_str = f"{variant_prompt} (aspect ratio {aspect})"
-            contents = [logo_pil, prompt_str] if logo_pil is not None else prompt_str
             resp = client.models.generate_content(
                 model="gemini-2.5-flash-image",
-                contents=contents,
+                contents=prompt_str,
                 config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
             )
             raw = next(
@@ -433,6 +455,7 @@ def generate_images_for_post(
                     f"post{post_id}_v{start_index + idx + 1}",
                     strip_corner_watermark=True,
                     story_9_16=(post_type == "story"),
+                    logo_bytes=logo_bytes,
                 )
             )
         return saved_urls
