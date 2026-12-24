@@ -2,11 +2,12 @@ import base64
 import json
 import re
 import uuid
+from collections import deque
 from io import BytesIO
 from pathlib import Path
 from typing import List, Tuple
 import httpx
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageOps
 from app.config import MEDIA_DIR
 from app.services.config_service import get_project_ai_key
 from app.services.s3_service import download_s3_url_bytes, upload_bytes_to_s3
@@ -52,25 +53,6 @@ def _save_image_bytes(
             logo = logo.resize(new_size, Image.Resampling.LANCZOS)
             canvas = img.convert("RGBA")
             pad = max(24, int(w * 0.032))
-            # Check top-left brightness; if dark, place a clean light pill behind the logo
-            sample_box = img.crop((pad, pad, min(w, pad + logo.width), min(h, pad + logo.height))).convert("L")
-            avg_luma = sum(sample_box.getdata()) / max(1, sample_box.width * sample_box.height)
-            if avg_luma < 145:
-                pill_pad_x = 14
-                pill_pad_y = 8
-                overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-                draw = ImageDraw.Draw(overlay)
-                draw.rounded_rectangle(
-                    [
-                        pad - pill_pad_x,
-                        pad - pill_pad_y,
-                        pad + logo.width + pill_pad_x,
-                        pad + logo.height + pill_pad_y,
-                    ],
-                    radius=14,
-                    fill=(248, 250, 252, 240),
-                )
-                canvas = Image.alpha_composite(canvas, overlay)
             canvas.alpha_composite(logo, dest=(pad, pad))
             img = canvas.convert("RGB")
         except Exception:
@@ -83,6 +65,68 @@ def _save_image_bytes(
         jpeg_bytes, f"project_{project_id}/generated/{filename}", "image/jpeg"
     )
     return s3_url or f"/media/project_{project_id}/generated/{filename}"
+
+
+def remove_logo_background(raw_bytes: bytes, tolerance: int = 38) -> bytes:
+    """Remove solid/white outer background from an uploaded logo via edge flood-fill and return transparent PNG bytes."""
+    img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
+    w, h = img.size
+    px = img.load()
+
+    # Check if image already has significant transparency
+    alpha_vals = [px[x, y][3] for x in (0, w - 1) for y in (0, h - 1)]
+    if all(a < 30 for a in alpha_vals):
+        bbox = img.getbbox()
+        if bbox:
+            img = img.crop(bbox)
+        out = BytesIO()
+        img.save(out, format="PNG")
+        return out.getvalue()
+
+    # Use corner pixel as background reference (if near-white or uniform)
+    bg_r, bg_g, bg_b, _ = px[0, 0]
+
+    def _dist(r: int, g: int, b: int) -> float:
+        return ((r - bg_r) ** 2 + (g - bg_g) ** 2 + (b - bg_b) ** 2) ** 0.5
+
+    visited = bytearray(w * h)
+    q = deque()
+    for x in range(w):
+        q.append((x, 0))
+        q.append((x, h - 1))
+    for y in range(1, h - 1):
+        q.append((0, y))
+        q.append((w - 1, y))
+
+    while q:
+        cx, cy = q.popleft()
+        idx = cy * w + cx
+        if visited[idx]:
+            continue
+        visited[idx] = 1
+        r, g, b, a = px[cx, cy]
+        d = _dist(r, g, b)
+        if a < 30 or d <= tolerance:
+            px[cx, cy] = (r, g, b, 0)
+            if cx > 0:
+                q.append((cx - 1, cy))
+            if cx + 1 < w:
+                q.append((cx + 1, cy))
+            if cy > 0:
+                q.append((cx, cy - 1))
+            if cy + 1 < h:
+                q.append((cx, cy + 1))
+        elif d <= tolerance + 25:
+            # Soft anti-aliased edge
+            new_a = int(a * ((d - tolerance) / 25.0))
+            px[cx, cy] = (r, g, b, max(0, min(255, new_a)))
+
+    bbox = img.getbbox()
+    if bbox:
+        img = img.crop(bbox)
+    out = BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
 
 
 def extract_logo_colors(raw_bytes: bytes, max_colors: int = 5) -> str:

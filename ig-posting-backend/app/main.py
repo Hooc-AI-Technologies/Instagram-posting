@@ -65,6 +65,7 @@ from app.services.ai_service import (
     extract_logo_colors,
     generate_caption_and_hashtags,
     generate_images_for_post,
+    remove_logo_background,
 )
 from app.services.s3_service import upload_bytes_to_s3
 from app.services.config_service import get_project_ai_key, get_secret_config, set_secret_config
@@ -590,14 +591,18 @@ async def upload_brand_logo(
     if not raw:
         raise HTTPException(status_code=400, detail="Empty logo file")
 
-    ext = Path(file.filename or "logo.png").suffix or ".png"
-    fname = f"brand_logo_{uuid.uuid4().hex[:8]}{ext}"
+    try:
+        raw = remove_logo_background(raw)
+    except Exception:
+        pass
+
+    fname = f"brand_logo_{uuid.uuid4().hex[:8]}.png"
     brand_dir = MEDIA_DIR / f"project_{project_id}" / "brand"
     brand_dir.mkdir(parents=True, exist_ok=True)
     (brand_dir / fname).write_bytes(raw)
 
     s3_url = upload_bytes_to_s3(
-        raw, f"project_{project_id}/brand/{fname}", file.content_type or "image/png"
+        raw, f"project_{project_id}/brand/{fname}", "image/png"
     )
     logo_url = s3_url or f"/media/project_{project_id}/brand/{fname}"
     extracted_colors = extract_logo_colors(raw)
