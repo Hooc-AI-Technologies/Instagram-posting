@@ -24,12 +24,12 @@ jobs:
           script_stop: true
           script: |
             DEPLOY_DIR="${{ vars.EC2_DEPLOY_PATH || '/home/username/Instagram-posting' }}"
-            cd "$DEPLOY_DIR"
+            FRONTEND_DIR="${DEPLOY_DIR}/ig-posting-frontend"
 
-            git fetch origin main
-            git pull --ff-only origin main
+            git -C "$DEPLOY_DIR" fetch origin main
+            git -C "$DEPLOY_DIR" pull --ff-only origin main
 
-            cd ig-posting-frontend
+            cd "$FRONTEND_DIR"
             docker compose up -d --build --remove-orphans
             docker image prune -f
 
