@@ -708,9 +708,10 @@ def clear_project_generation(
 @app.post("/api/projects/{project_id}/rejected/clear")
 def clear_rejected_posts(
     project_id: int,
-    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN)),
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
     db: Database = Depends(get_db),
 ):
+    ensure_project_access(user, project_id)
     p = db.projects.find_one({"id": project_id})
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -862,9 +863,10 @@ def clear_project_generation(
 @app.post("/api/projects/{project_id}/rejected/clear")
 def clear_rejected_posts(
     project_id: int,
-    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN)),
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
     db: Database = Depends(get_db),
 ):
+    ensure_project_access(user, project_id)
     p = db.projects.find_one({"id": project_id})
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -1492,9 +1494,10 @@ def clear_project_generation(
 @app.post("/api/projects/{project_id}/rejected/clear")
 def clear_rejected_posts(
     project_id: int,
-    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN)),
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
     db: Database = Depends(get_db),
 ):
+    ensure_project_access(user, project_id)
     p = db.projects.find_one({"id": project_id})
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")

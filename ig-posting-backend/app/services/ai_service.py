@@ -2,7 +2,6 @@ import base64
 import json
 import re
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import List, Tuple
@@ -298,7 +297,7 @@ def generate_images_for_post(
         gist_parts.append(f"Color palette: {brand_colors}.")
     if logo_bytes:
         gist_parts.append(
-            "The attached image is the exact brand logo — do NOT alter, distort, or redesign it; preserve its exact icon, typography, and colors cleanly in the top-left corner."
+            "CRITICAL: The attached image is the official brand logo. Do NOT redraw, alter, crop, recolor, or modify the logo's icon, shape, or text in ANY way — reproduce it 100% identically in the top-left corner."
         )
     gist_prefix = (" ".join(gist_parts) + " ") if gist_parts else ""
     quality_tail = "Rich editorial social media infographic design, crisp bold sans-serif typography, clean vector UI cards and realistic 3D/editorial illustrations, balanced whitespace, high-contrast readable text, modern Swiss-editorial layout, no distorted SVGs, no gibberish text, no watermarks."
@@ -342,9 +341,11 @@ def generate_images_for_post(
                         target_size = "1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size
                         if logo_bytes and img_model.startswith("gpt-image"):
                             try:
+                                logo_file = BytesIO(logo_bytes)
+                                logo_file.name = "brand_logo.png"
                                 resp = client.images.edit(
                                     model=img_model,
-                                    image=("brand_logo.png", logo_bytes, "image/png"),
+                                    image=logo_file,
                                     prompt=variant_prompt,
                                     n=1,
                                     size=target_size,
@@ -381,9 +382,8 @@ def generate_images_for_post(
                     story_9_16=(post_type == "story"),
                 )
 
-            with ThreadPoolExecutor(max_workers=min(len(prompts_to_gen), 9)) as pool:
-                futures = [pool.submit(_gen_one_openai, idx, vp) for idx, vp in enumerate(prompts_to_gen)]
-                saved_urls = [f.result() for f in futures]
+            for idx, vp in enumerate(prompts_to_gen):
+                saved_urls.append(_gen_one_openai(idx, vp))
             return saved_urls
         except Exception:
             if _allow_fallback and get_project_ai_key(project, "gemini"):

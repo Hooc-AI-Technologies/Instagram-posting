@@ -193,8 +193,8 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
           {isGroupedCarousel
             ? `Pick 1 option per slide (${slideCount} slides × ${perSlideOptions} options):`
             : post.post_type === "carousel"
-            ? `Select ${slideCount} slides for Carousel (${selected.length}/${slideCount} selected):`
-            : `Select 1 winning copy to approve (${options.length} generated):`}
+              ? `Select ${slideCount} slides for Carousel (${selected.length}/${slideCount} selected):`
+              : `Select 1 winning copy to approve (${options.length} generated):`}
         </div>
         {isGroupedCarousel ? (
           <div className="space-y-4">
@@ -212,11 +212,10 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
                         <div
                           key={url}
                           onClick={() => selectSlideOption(sIdx, url)}
-                          className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition aspect-square bg-slate-100 ${
-                            isSelected
+                          className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition aspect-square bg-slate-100 ${isSelected
                               ? "border-emerald-500 ring-2 ring-emerald-500/25"
                               : "border-slate-200 hover:border-slate-400"
-                          }`}
+                            }`}
                         >
                           <img src={mediaUrl(url)} alt={`Slide ${sIdx + 1} #${optIdx + 1}`} className="w-full h-full object-cover" />
                           <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
@@ -247,50 +246,48 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
             })}
           </div>
         ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          {options.map((url, idx) => {
-            const isSelected = selected.includes(url);
-            const isVideo = url.endsWith(".mp4") || url.endsWith(".mov") || url.endsWith(".webm");
-            return (
-              <div
-                key={url}
-                onClick={() => toggleMedia(url)}
-                className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition ${
-                  isStory ? "aspect-[9/16]" : "aspect-square"
-                } bg-slate-100 ${
-                  isSelected
-                    ? "border-emerald-500 ring-2 ring-emerald-500/25"
-                    : "border-slate-200 hover:border-slate-400"
-                }`}
-              >
-                {isVideo ? (
-                  <video src={mediaUrl(url)} className="w-full h-full object-cover" controls />
-                ) : (
-                  <img src={mediaUrl(url)} alt={`Option ${idx + 1}`} className="w-full h-full object-cover" />
-                )}
-                <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
-                  #{idx + 1}
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPreviewItem({ url, label: `Option #${idx + 1}` });
-                  }}
-                  title="Open full size"
-                  className="absolute bottom-1.5 right-1.5 p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white shadow transition"
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {options.map((url, idx) => {
+              const isSelected = selected.includes(url);
+              const isVideo = url.endsWith(".mp4") || url.endsWith(".mov") || url.endsWith(".webm");
+              return (
+                <div
+                  key={url}
+                  onClick={() => toggleMedia(url)}
+                  className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition ${isStory ? "aspect-[9/16]" : "aspect-square"
+                    } bg-slate-100 ${isSelected
+                      ? "border-emerald-500 ring-2 ring-emerald-500/25"
+                      : "border-slate-200 hover:border-slate-400"
+                    }`}
                 >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-                {isSelected && (
-                  <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow">
-                    <Check className="w-3.5 h-3.5" />
+                  {isVideo ? (
+                    <video src={mediaUrl(url)} className="w-full h-full object-cover" controls />
+                  ) : (
+                    <img src={mediaUrl(url)} alt={`Option ${idx + 1}`} className="w-full h-full object-cover" />
+                  )}
+                  <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
+                    #{idx + 1}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreviewItem({ url, label: `Option #${idx + 1}` });
+                    }}
+                    title="Open full size"
+                    className="absolute bottom-1.5 right-1.5 p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white shadow transition"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                  {isSelected && (
+                    <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow">
+                      <Check className="w-3.5 h-3.5" />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 
@@ -470,8 +467,8 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
             </div>
             <div className="bg-slate-950 flex items-center justify-center max-h-[80vh]">
               {previewItem.url.endsWith(".mp4") ||
-              previewItem.url.endsWith(".mov") ||
-              previewItem.url.endsWith(".webm") ? (
+                previewItem.url.endsWith(".mov") ||
+                previewItem.url.endsWith(".webm") ? (
                 <video src={mediaUrl(previewItem.url)} className="max-h-[80vh] w-auto" controls autoPlay />
               ) : (
                 <img
@@ -560,7 +557,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
           setProfFullName(prof.profile?.full_name || "");
           setProfBio(prof.profile?.biography || "");
           setProfUrl(prof.profile?.external_url || "");
-        }).catch(() => {});
+        }).catch(() => { });
       }
     } finally {
       setLoading(false);
@@ -876,29 +873,26 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
-                  active
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${active
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent hover:border-slate-200"
-                }`}
+                  }`}
               >
                 <span className="flex items-center gap-2.5">
                   <Icon className="w-4 h-4" />
                   <span>{item.label}</span>
                   {item.hasAlert && (
                     <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        active ? "bg-rose-300" : "bg-rose-500"
-                      }`}
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${active ? "bg-rose-300" : "bg-rose-500"
+                        }`}
                       title="Pending approval"
                     />
                   )}
                 </span>
                 {typeof item.count === "number" && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                      active ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
-                    }`}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${active ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                      }`}
                   >
                     {item.count}
                   </span>
@@ -958,25 +952,25 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                     <AlertTriangle className="w-4 h-4" />
                     Rejected Posts ({rejectedPosts.length}) — Action Required
                   </div>
-                  {currentUser?.role === "super_admin" && (
-                    <button
-                      onClick={async () => {
-                        const ok = await confirmDialog({
-                          title: "Clear Rejected Posts",
-                          message: "Are you sure you want to permanently remove all rejected posts?",
-                          confirmText: "Clear All",
-                          danger: true,
-                        });
-                        if (!ok) return;
-                        await api.clearRejected(project.id);
-                        toast.success("All rejected posts cleared.");
-                        await refreshAll();
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
-                    >
-                      <Trash2 className="w-3 h-3" /> Clear All
-                    </button>
-                  )}
+                    { canApprove && (
+                      <button
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: "Clear Rejected Posts",
+                            message: "Are you sure you want to permanently remove all rejected posts?",
+                            confirmText: "Clear All",
+                            danger: true,
+                          });
+                          if (!ok) return;
+                          await api.clearRejected(project.id);
+                          toast.success("All rejected posts cleared.");
+                          await refreshAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
+                      >
+                        <Trash2 className="w-3 h-3" /> Clear All
+                      </button>
+                    )}
                 </div>
                 {rejectedPosts.map((rp) => (
                   <div key={rp.id} className="p-3 rounded-xl bg-white border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1453,15 +1447,14 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                     </div>
                   </div>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full font-semibold text-[10px] ${
-                      selectedHistoryPost.status === "PUBLISHED"
+                    className={`px-2.5 py-0.5 rounded-full font-semibold text-[10px] ${selectedHistoryPost.status === "PUBLISHED"
                         ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                         : selectedHistoryPost.status === "APPROVED"
-                        ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                        : selectedHistoryPost.status === "FAILED"
-                        ? "bg-rose-50 text-rose-700 border border-rose-200"
-                        : "bg-slate-100 text-slate-700"
-                    }`}
+                          ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                          : selectedHistoryPost.status === "FAILED"
+                            ? "bg-rose-50 text-rose-700 border border-rose-200"
+                            : "bg-slate-100 text-slate-700"
+                      }`}
                   >
                     {selectedHistoryPost.status}
                   </span>
@@ -1470,9 +1463,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                 {/* Media Viewer (Photo / Carousel / Reel / Story) */}
                 {selectedHistoryPost.selected_media?.length > 0 && (
                   <div
-                    className={`relative bg-slate-950 ${
-                      selectedHistoryPost.post_type === "story" ? "aspect-[9/16] max-h-[540px] mx-auto" : "aspect-square"
-                    } flex items-center justify-center`}
+                    className={`relative bg-slate-950 ${selectedHistoryPost.post_type === "story" ? "aspect-[9/16] max-h-[540px] mx-auto" : "aspect-square"
+                      } flex items-center justify-center`}
                   >
                     {(() => {
                       const mediaList = selectedHistoryPost.selected_media;
@@ -1513,9 +1505,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                           {selectedHistoryPost.selected_media.map((_, idx) => (
                             <span
                               key={idx}
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                idx === previewSlide ? "bg-white" : "bg-white/40"
-                              }`}
+                              className={`w-1.5 h-1.5 rounded-full ${idx === previewSlide ? "bg-white" : "bg-white/40"
+                                }`}
                             />
                           ))}
                         </div>
@@ -1579,87 +1570,86 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
               </div>
             </div>
           ) : (
-          <div className="space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">Scheduled & Published Posts</h2>
-            {historyPosts.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-                No approved or published posts yet.
-              </div>
-            ) : (
-              historyPosts.map((p) => (
-                <div
-                  key={p.id}
-                  onClick={() => {
-                    setPreviewSlide(0);
-                    setSelectedHistoryPost(p);
-                  }}
-                  className="cursor-pointer rounded-xl border border-slate-200 bg-white hover:border-indigo-400 p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {p.selected_media?.[0] && (
-                      <img
-                        src={mediaUrl(p.selected_media[0])}
-                        alt=""
-                        className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${
-                            p.status === "PUBLISHED"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : p.status === "APPROVED"
-                              ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                              : p.status === "FAILED"
-                              ? "bg-rose-50 text-rose-700 border border-rose-200"
-                              : "bg-slate-100 text-slate-700"
-                          }`}
-                        >
-                          {p.status}
-                        </span>
-                        <span className="uppercase text-slate-500">{p.post_type}</span>
-                        <span className="text-slate-400">
-                          {new Date(p.scheduled_at).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-700 truncate mt-1 max-w-md">
-                        {p.caption || p.topic_prompt}
-                      </p>
-                      {p.error_message && (
-                        <p className="text-[11px] text-rose-600 mt-1">{p.error_message}</p>
+            <div className="space-y-3">
+              <h2 className="text-lg font-bold text-slate-900">Scheduled & Published Posts</h2>
+              {historyPosts.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+                  No approved or published posts yet.
+                </div>
+              ) : (
+                historyPosts.map((p) => (
+                  <div
+                    key={p.id}
+                    onClick={() => {
+                      setPreviewSlide(0);
+                      setSelectedHistoryPost(p);
+                    }}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-white hover:border-indigo-400 p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {p.selected_media?.[0] && (
+                        <img
+                          src={mediaUrl(p.selected_media[0])}
+                          alt=""
+                          className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
+                        />
                       )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${p.status === "PUBLISHED"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : p.status === "APPROVED"
+                                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                  : p.status === "FAILED"
+                                    ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                    : "bg-slate-100 text-slate-700"
+                              }`}
+                          >
+                            {p.status}
+                          </span>
+                          <span className="uppercase text-slate-500">{p.post_type}</span>
+                          <span className="text-slate-400">
+                            {new Date(p.scheduled_at).toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 truncate mt-1 max-w-md">
+                          {p.caption || p.topic_prompt}
+                        </p>
+                        {p.error_message && (
+                          <p className="text-[11px] text-rose-600 mt-1">{p.error_message}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {canApprove && (
+                        <button
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            const ok = await confirmDialog({
+                              title: "Delete Post",
+                              message: `Delete Post #${p.id}? This cannot be undone.`,
+                              confirmText: "Delete Post",
+                              danger: true,
+                            });
+                            if (!ok) return;
+                            await api.deletePost(p.id);
+                            toast.success(`Post #${p.id} deleted.`);
+                            await refreshAll();
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          title="Delete post"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                      <span className="text-xs font-medium text-indigo-600">View Post →</span>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    {canApprove && (
-                      <button
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          const ok = await confirmDialog({
-                            title: "Delete Post",
-                            message: `Delete Post #${p.id}? This cannot be undone.`,
-                            confirmText: "Delete Post",
-                            danger: true,
-                          });
-                          if (!ok) return;
-                          await api.deletePost(p.id);
-                          toast.success(`Post #${p.id} deleted.`);
-                          await refreshAll();
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                        title="Delete post"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    <span className="text-xs font-medium text-indigo-600">View Post →</span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+                ))
+              )}
+            </div>
           )
         )}
 
@@ -1818,8 +1808,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                           {savingProfile
                             ? "Submitting..."
                             : canApprove
-                            ? "Save Profile"
-                            : "Request Profile Change"}
+                              ? "Save Profile"
+                              : "Request Profile Change"}
                         </button>
                       </div>
                     </form>
@@ -2097,8 +2087,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                       ? "Caching Gist..."
                       : "Submitting..."
                     : canApprove
-                    ? "Save & Cache Prompt Gist"
-                    : "Submit for Admin Approval"}
+                      ? "Save & Cache Prompt Gist"
+                      : "Submit for Admin Approval"}
                 </button>
               </div>
             </form>
@@ -2131,13 +2121,12 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                             Requested by {req.requested_by_name}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              req.status === "APPROVED"
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${req.status === "APPROVED"
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : req.status === "REJECTED"
-                                ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                : "bg-amber-50 text-amber-700 border border-amber-200"
-                            }`}
+                                  ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                  : "bg-amber-50 text-amber-700 border border-amber-200"
+                              }`}
                           >
                             {req.status}
                           </span>
