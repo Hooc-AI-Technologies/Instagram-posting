@@ -30,15 +30,30 @@ import { signInWithGooglePopup } from "../firebase";
 
 function ApprovalCard({ post, project, canApprove, onAction }) {
   const options = post.generated_options || [];
-  const [selected, setSelected] = useState(
-    post.selected_media?.length
-      ? post.selected_media
-      : post.post_type === "carousel"
-      ? options.slice(0, post.carousel_slides || 3)
-      : options.length
-      ? [options[0]]
-      : []
-  );
+  const slideCount = post.carousel_slides || 3;
+  const isGroupedCarousel =
+    post.post_type === "carousel" &&
+    post.source_mode === "ai" &&
+    options.length >= slideCount * 3;
+  const perSlideOptions = isGroupedCarousel ? Math.floor(options.length / slideCount) : options.length;
+
+  const [selected, setSelected] = useState(() => {
+    if (post.selected_media?.length) return post.selected_media;
+    if (isGroupedCarousel) {
+      return Array.from({ length: slideCount }, (_, sIdx) => options[sIdx * perSlideOptions]).filter(Boolean);
+    }
+    if (post.post_type === "carousel") return options.slice(0, slideCount);
+    return options.length ? [options[0]] : [];
+  });
+
+  function selectSlideOption(slideIdx, url) {
+    setSelected((prev) => {
+      const next = [...prev];
+      while (next.length < slideCount) next.push(options[next.length * perSlideOptions] || "");
+      next[slideIdx] = url;
+      return next.filter(Boolean);
+    });
+  }
   const [caption, setCaption] = useState(post.caption || "");
   const [hashtags, setHashtags] = useState(post.hashtags || "");
   const [rejectReason, setRejectReason] = useState("");
@@ -141,10 +156,52 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
 
       <div>
         <div className="text-xs font-medium text-slate-700 mb-2">
-          {post.post_type === "carousel"
-            ? `Select ${post.carousel_slides || 3} slides for Carousel (${selected.length}/${post.carousel_slides || 3} selected):`
+          {isGroupedCarousel
+            ? `Pick 1 option per slide (${slideCount} slides × ${perSlideOptions} options):`
+            : post.post_type === "carousel"
+            ? `Select ${slideCount} slides for Carousel (${selected.length}/${slideCount} selected):`
             : `Select 1 winning copy to approve (${options.length} generated):`}
         </div>
+        {isGroupedCarousel ? (
+          <div className="space-y-4">
+            {Array.from({ length: slideCount }, (_, sIdx) => {
+              const group = options.slice(sIdx * perSlideOptions, (sIdx + 1) * perSlideOptions);
+              return (
+                <div key={sIdx} className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                  <div className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                    Slide {sIdx + 1}
+                  </div>
+                  <div className={`grid gap-3 ${perSlideOptions > 3 ? "grid-cols-2 sm:grid-cols-5" : "grid-cols-3"}`}>
+                    {group.map((url, optIdx) => {
+                      const isSelected = selected[sIdx] === url;
+                      return (
+                        <div
+                          key={url}
+                          onClick={() => selectSlideOption(sIdx, url)}
+                          className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition aspect-square bg-slate-100 ${
+                            isSelected
+                              ? "border-emerald-500 ring-2 ring-emerald-500/25"
+                              : "border-slate-200 hover:border-slate-400"
+                          }`}
+                        >
+                          <img src={mediaUrl(url)} alt={`Slide ${sIdx + 1} #${optIdx + 1}`} className="w-full h-full object-cover" />
+                          <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
+                            #{optIdx + 1}
+                          </div>
+                          {isSelected && (
+                            <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow">
+                              <Check className="w-3.5 h-3.5" />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {options.map((url, idx) => {
             const isSelected = selected.includes(url);
@@ -176,6 +233,7 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
             );
           })}
         </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -232,13 +290,14 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
             className="hidden"
           />
         </label>
-        {post.source_mode === "ai" && options.length < 5 && (
+        {post.source_mode === "ai" && perSlideOptions < 5 && (
           <button
             onClick={handleGenerateMore}
             disabled={busy}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-medium text-indigo-700 border border-indigo-200 disabled:opacity-50"
           >
-            <Sparkles className="w-3.5 h-3.5" /> Generate {5 - options.length} More
+            <Sparkles className="w-3.5 h-3.5" />{" "}
+            {isGroupedCarousel ? `Generate ${5 - perSlideOptions} More / Slide` : `Generate ${5 - perSlideOptions} More`}
           </button>
         )}
         {post.source_mode === "ai" && (

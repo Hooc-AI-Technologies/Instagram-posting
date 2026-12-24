@@ -93,11 +93,26 @@ def generate_caption_and_hashtags(
 
 
 def extract_carousel_slides(topic_prompt: str) -> Tuple[int, List[str]]:
-    """Parses slide count and per-slide descriptions from prompts like '3 slides: 1) ..., 2) ..., 3) ...'."""
+    """Parses slide count and per-slide descriptions from prompts like '3 slides: 1) ...' or 'Slide 1: ... Slides 2-3: ... Slide 4: ...'."""
     parts = re.split(r"(?:^|\s)\d+\)\s*", topic_prompt.strip())
     slides = [p.strip(" ,.;:") for p in parts[1:] if p.strip()]
     if slides:
         return len(slides), slides
+
+    # Parse "Slide 1: ... Slides 2-3: ... Slide 4: ..."
+    slide_matches = list(re.finditer(r"Slides?\s+(\d+)(?:\s*[-–to]+\s*(\d+))?\s*:\s*", topic_prompt, re.IGNORECASE))
+    if slide_matches:
+        expanded: List[str] = []
+        for idx, m in enumerate(slide_matches):
+            start_n = int(m.group(1))
+            end_n = int(m.group(2)) if m.group(2) else start_n
+            next_start = slide_matches[idx + 1].start() if idx + 1 < len(slide_matches) else len(topic_prompt)
+            desc = topic_prompt[m.end():next_start].strip(" ,.;:")
+            for n in range(start_n, end_n + 1):
+                expanded.append(f"Slide {n}: {desc}")
+        if expanded:
+            return len(expanded), expanded
+
     m = re.search(r"(\d+)\s*slides?", topic_prompt, re.IGNORECASE)
     if m:
         n = max(2, min(10, int(m.group(1))))
@@ -118,12 +133,14 @@ def generate_images_for_post(
     _allow_fallback: bool = True,
 ) -> List[str]:
     aspect = "9:16" if post_type in ("reel", "story") else "1:1"
-    if post_type == "carousel" and start_index == 0:
+    if post_type == "carousel":
         slide_count, slide_prompts = extract_carousel_slides(topic_prompt)
-        prompts_to_gen = [
-            f"Instagram carousel slide {i + 1}/{slide_count}. Brand style: {brand_voice}. {sp}. High quality, clean composition, no watermarks."
-            for i, sp in enumerate(slide_prompts)
-        ]
+        prompts_to_gen = []
+        for i, sp in enumerate(slide_prompts):
+            for v in range(count):
+                prompts_to_gen.append(
+                    f"Instagram carousel slide {i + 1}/{slide_count} (Variation #{start_index + v + 1}). Brand style: {brand_voice}. {sp}. High quality, clean composition, no watermarks."
+                )
     else:
         prompts_to_gen = [
             f"Instagram {post_type} visual. Brand style: {brand_voice}. Subject: {topic_prompt}. High quality, clean composition, no watermarks. (Creative variation #{start_index + idx + 1})"
