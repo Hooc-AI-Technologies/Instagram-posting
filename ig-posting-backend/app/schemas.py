@@ -78,7 +78,7 @@ class GlobalSettingsOut(BaseModel):
 class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     client_name: str = ""
-    brand_voice: str = "Modern, engaging, authentic brand voice."
+    brand_voice: str = ""
     default_hashtags: str = ""
 
 
@@ -87,6 +87,9 @@ class ProjectUpdate(BaseModel):
     client_name: Optional[str] = None
     brand_voice: Optional[str] = None
     default_hashtags: Optional[str] = None
+    brand_what_we_do: Optional[str] = None
+    brand_identity: Optional[str] = None
+    brand_website: Optional[str] = None
 
 
 class IGCredentialsIn(BaseModel):
@@ -116,6 +119,10 @@ class ProjectOut(BaseModel):
     client_name: str
     brand_voice: str
     default_hashtags: str
+    brand_what_we_do: str = ""
+    brand_identity: str = ""
+    brand_website: str = ""
+    brand_gist: str = ""
     ig_username: str
     ig_has_password: bool
     ig_status: str

@@ -41,6 +41,63 @@ def _save_image_bytes(
     return f"/media/project_{project_id}/generated/{filename}"
 
 
+def build_brand_gist(
+    project: dict,
+    what_we_do: str,
+    identity: str,
+    website: str,
+    brand_voice: str,
+) -> str:
+    """Create a compact, cached 1-2 sentence prompt gist for every AI image/caption call."""
+    parts = [p.strip() for p in [what_we_do, identity, f"Website: {website}" if website.strip() else "", brand_voice] if p and p.strip()]
+    if not parts:
+        return ""
+    raw_info = "\n".join(parts)
+    fallback = " | ".join(parts)[:240]
+
+    sys_msg = (
+        "Compress the client's brand info into ONE ultra-concise image-prompt context line (max 35 words). "
+        "Include core business, visual style/colors, website if given, and what topics/cliches to AVOID. No fluff."
+    )
+    openai_key = get_project_ai_key(project, "openai")
+    if openai_key:
+        try:
+            from openai import OpenAI
+
+            client = OpenAI(api_key=openai_key)
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": raw_info},
+                ],
+                max_tokens=90,
+            )
+            txt = (resp.choices[0].message.content or "").strip()
+            if txt:
+                return txt
+        except Exception:
+            pass
+
+    gemini_key = get_project_ai_key(project, "gemini")
+    if gemini_key:
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=gemini_key)
+            resp = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=f"{sys_msg}\n\n{raw_info}",
+            )
+            txt = (resp.text or "").strip()
+            if txt:
+                return txt
+        except Exception:
+            pass
+
+    return fallback
+
+
 def generate_caption_and_hashtags(
     project: dict,
     provider: str,
@@ -49,8 +106,10 @@ def generate_caption_and_hashtags(
     default_hashtags: str,
     post_type: str,
 ) -> Tuple[str, str]:
+    brand_gist = (project.get("brand_gist") or "").strip()
+    brand_ctx = f" Brand context: {brand_gist}." if brand_gist else ""
     sys_prompt = (
-        f"You are an expert Instagram social media copywriter. Brand voice: {brand_voice}. "
+        f"You are an expert Instagram social media copywriter. Brand voice: {brand_voice}.{brand_ctx} "
         f"Post format: {post_type}. Return ONLY valid JSON with keys 'caption' and 'hashtags'. "
         "Keep caption engaging with a clear hook and CTA. Provide 10-18 relevant hashtags as a single space-separated string."
     )
@@ -140,22 +199,24 @@ def generate_images_for_post(
     _allow_fallback: bool = True,
 ) -> List[str]:
     aspect = "9:16" if post_type in ("reel", "story") else "1:1"
+    brand_gist = (project.get("brand_gist") or "").strip()
+    gist_prefix = f"Brand context: {brand_gist}. " if brand_gist else ""
     if post_type == "carousel":
         slide_count, slide_prompts = extract_carousel_slides(topic_prompt)
         prompts_to_gen = []
         for i, sp in enumerate(slide_prompts):
             for v in range(count):
                 prompts_to_gen.append(
-                    f"IG carousel slide {i + 1}/{slide_count} (var #{start_index + v + 1}): {sp}. Clean, no watermarks."
+                    f"{gist_prefix}IG carousel slide {i + 1}/{slide_count} (var #{start_index + v + 1}): {sp}. Clean, no watermarks."
                 )
     elif post_type == "story":
         prompts_to_gen = [
-            f"Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {topic_prompt}. Edge-to-edge 9:16 portrait layout, no square borders, no watermarks."
+            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {topic_prompt}. Edge-to-edge 9:16 portrait layout, no square borders, no watermarks."
             for idx in range(count)
         ]
     else:
         prompts_to_gen = [
-            f"IG {post_type} visual (var #{start_index + idx + 1}): {topic_prompt}. Clean, no watermarks."
+            f"{gist_prefix}IG {post_type} visual (var #{start_index + idx + 1}): {topic_prompt}. Clean, no watermarks."
             for idx in range(count)
         ]
 
@@ -201,7 +262,7 @@ def generate_images_for_post(
                     raw, project_id, f"post{post_id}_v{start_index + idx + 1}", story_9_16=(post_type == "story")
                 )
 
-            with ThreadPoolExecutor(max_workers=4) as pool:
+            with ThreadPoolExecutor(max_workers=min(len(prompts_to_gen), 9)) as pool:
                 futures = [pool.submit(_gen_one_openai, idx, vp) for idx, vp in enumerate(prompts_to_gen)]
                 saved_urls = [f.result() for f in futures]
             return saved_urls

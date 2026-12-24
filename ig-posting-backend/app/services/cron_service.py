@@ -1,3 +1,4 @@
+import threading
 from datetime import datetime, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 from pymongo.database import Database
@@ -8,6 +9,7 @@ from app.services.ai_service import generate_caption_and_hashtags, generate_imag
 from app.services.ig_service import publish_to_instagram
 
 scheduler = BackgroundScheduler()
+_gen_lock = threading.Lock()
 
 
 def _add_log(db: Database, cron_name: str, status: str, message: str, project_id=None, post_id=None):
@@ -25,81 +27,98 @@ def _add_log(db: Database, cron_name: str, status: str, message: str, project_id
 
 
 def run_generation_cron() -> dict:
-    """Cron 1: Generates 5 AI image copies (+ caption/hashtags if blank) across every client's collection."""
+    """Cron 1: Generates AI image copies (+ caption/hashtags if blank) across every client's collection."""
+    if not _gen_lock.acquire(blocking=False):
+        return {"processed": 0, "errors": 0, "skipped": "already_running"}
     processed = 0
     errors = 0
-    for project in mongo_db.projects.find():
-        col = get_project_posts_col(project)
-        items = list(col.find({"status": "NEEDS_GENERATION"}).sort("scheduled_at", 1))
-        for item in items:
-            try:
-                post_type = item.get("post_type", "photo")
-                if post_type == "story":
-                    caption = ""
-                    hashtags = ""
-                else:
-                    caption = (item.get("caption") or "").strip()
-                    hashtags = (item.get("hashtags") or "").strip()
-                    if not caption or not hashtags:
-                        gen_cap, gen_tags = generate_caption_and_hashtags(
-                            project=project,
-                            provider=item.get("ai_provider", "gemini"),
-                            topic_prompt=item.get("topic_prompt", ""),
-                            brand_voice=project.get("brand_voice", ""),
-                            default_hashtags=project.get("default_hashtags", ""),
-                            post_type=post_type,
-                        )
-                        if not caption:
-                            caption = gen_cap
-                        if not hashtags:
-                            hashtags = gen_tags
+    try:
+        for project in mongo_db.projects.find():
+            col = get_project_posts_col(project)
+            items = list(col.find({"status": "NEEDS_GENERATION"}).sort("scheduled_at", 1))
+            for item in items:
+                claimed = col.find_one_and_update(
+                    {"id": item["id"], "status": "NEEDS_GENERATION"},
+                    {"$set": {"status": "GENERATING", "updated_at": datetime.now(timezone.utc)}},
+                )
+                if not claimed:
+                    continue
+                try:
+                    post_type = item.get("post_type", "photo")
+                    if post_type == "story":
+                        caption = ""
+                        hashtags = ""
+                    else:
+                        caption = (item.get("caption") or "").strip()
+                        hashtags = (item.get("hashtags") or "").strip()
+                        if not caption or not hashtags:
+                            gen_cap, gen_tags = generate_caption_and_hashtags(
+                                project=project,
+                                provider=item.get("ai_provider", "gemini"),
+                                topic_prompt=item.get("topic_prompt", ""),
+                                brand_voice=project.get("brand_voice", ""),
+                                default_hashtags=project.get("default_hashtags", ""),
+                                post_type=post_type,
+                            )
+                            if not caption:
+                                caption = gen_cap
+                            if not hashtags:
+                                hashtags = gen_tags
 
-                urls = generate_images_for_post(
-                    project=project,
-                    project_id=project["id"],
-                    post_id=item["id"],
-                    provider=item.get("ai_provider", "openai"),
-                    topic_prompt=item.get("topic_prompt", ""),
-                    brand_voice=project.get("brand_voice", ""),
-                    post_type=item.get("post_type", "photo"),
-                    count=3,
-                )
-                col.update_one(
-                    {"id": item["id"]},
-                    {
-                        "$set": {
-                            "caption": caption,
-                            "hashtags": hashtags,
-                            "generated_options": urls,
-                            "status": "PENDING_APPROVAL",
-                            "error_message": "",
-                            "updated_at": datetime.now(timezone.utc),
-                        }
-                    },
-                )
-                processed += 1
-                _add_log(
-                    mongo_db,
-                    "generator",
-                    "success",
-                    f"Generated 5 {item.get('ai_provider')} copies for '{project['name']}' (Post #{item['id']}).",
-                    project_id=project["id"],
-                    post_id=item["id"],
-                )
-            except Exception as exc:
-                errors += 1
-                col.update_one(
-                    {"id": item["id"]},
-                    {"$set": {"error_message": str(exc), "updated_at": datetime.now(timezone.utc)}},
-                )
-                _add_log(
-                    mongo_db,
-                    "generator",
-                    "error",
-                    f"Generation failed for Post #{item['id']}: {exc}",
-                    project_id=project["id"],
-                    post_id=item["id"],
-                )
+                    urls = generate_images_for_post(
+                        project=project,
+                        project_id=project["id"],
+                        post_id=item["id"],
+                        provider=item.get("ai_provider", "openai"),
+                        topic_prompt=item.get("topic_prompt", ""),
+                        brand_voice=project.get("brand_voice", ""),
+                        post_type=item.get("post_type", "photo"),
+                        count=3,
+                    )
+                    col.update_one(
+                        {"id": item["id"]},
+                        {
+                            "$set": {
+                                "caption": caption,
+                                "hashtags": hashtags,
+                                "generated_options": urls,
+                                "status": "PENDING_APPROVAL",
+                                "error_message": "",
+                                "updated_at": datetime.now(timezone.utc),
+                            }
+                        },
+                    )
+                    processed += 1
+                    _add_log(
+                        mongo_db,
+                        "generator",
+                        "success",
+                        f"Generated {len(urls)} {item.get('ai_provider')} copies for '{project['name']}' (Post #{item['id']}).",
+                        project_id=project["id"],
+                        post_id=item["id"],
+                    )
+                except Exception as exc:
+                    errors += 1
+                    col.update_one(
+                        {"id": item["id"]},
+                        {
+                            "$set": {
+                                "status": "NEEDS_GENERATION",
+                                "error_message": str(exc),
+                                "updated_at": datetime.now(timezone.utc),
+                            }
+                        },
+                    )
+                    _add_log(
+                        mongo_db,
+                        "generator",
+                        "error",
+                        f"Generation failed for Post #{item['id']}: {exc}",
+                        project_id=project["id"],
+                        post_id=item["id"],
+                    )
+    finally:
+        _gen_lock.release()
     return {"processed": processed, "errors": errors}
 
 

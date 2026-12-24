@@ -60,6 +60,7 @@ from app.schemas import (
     UserUpdateIn,
 )
 from app.services.ai_service import (
+    build_brand_gist,
     extract_carousel_slides,
     generate_caption_and_hashtags,
     generate_images_for_post,
@@ -135,6 +136,10 @@ def _to_project_out(db: Database, p: dict) -> ProjectOut:
         client_name=p.get("client_name", ""),
         brand_voice=p.get("brand_voice", ""),
         default_hashtags=p.get("default_hashtags", ""),
+        brand_what_we_do=p.get("brand_what_we_do", ""),
+        brand_identity=p.get("brand_identity", ""),
+        brand_website=p.get("brand_website", ""),
+        brand_gist=p.get("brand_gist", ""),
         ig_username=p.get("ig_username", ""),
         ig_has_password=bool(p.get("ig_password_enc")),
         ig_status=p.get("ig_status", "disconnected"),
@@ -533,8 +538,32 @@ def update_project(
         updates["brand_voice"] = payload.brand_voice.strip()
     if payload.default_hashtags is not None:
         updates["default_hashtags"] = payload.default_hashtags.strip()
+    if payload.brand_what_we_do is not None:
+        updates["brand_what_we_do"] = payload.brand_what_we_do.strip()
+    if payload.brand_identity is not None:
+        updates["brand_identity"] = payload.brand_identity.strip()
+    if payload.brand_website is not None:
+        updates["brand_website"] = payload.brand_website.strip()
+
+    if any(
+        k is not None
+        for k in (
+            payload.brand_what_we_do,
+            payload.brand_identity,
+            payload.brand_website,
+            payload.brand_voice,
+        )
+    ):
+        updates["brand_gist"] = build_brand_gist(
+            p,
+            updates.get("brand_what_we_do", p.get("brand_what_we_do", "")),
+            updates.get("brand_identity", p.get("brand_identity", "")),
+            updates.get("brand_website", p.get("brand_website", "")),
+            updates.get("brand_voice", p.get("brand_voice", "")),
+        )
+
     db.projects.update_one({"id": project_id}, {"$set": updates})
-    log_activity(user, "SAVE_AI_KEYS", f"Updated AI API keys for project #{project_id}", project_id=project_id)
+    log_activity(user, "UPDATE_BRAND", f"Updated brand identity & cached gist for project #{project_id}", project_id=project_id)
     return _to_project_out(db, db.projects.find_one({"id": project_id}))
 
 
@@ -1168,6 +1197,133 @@ def reject_ig_profile_request(
     return {"rejected": True}
 
 
+@app.get("/api/projects/{project_id}/brand/requests")
+def list_brand_requests(
+    project_id: int,
+    user: dict = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    ensure_project_access(user, project_id)
+    return list(
+        db.brand_change_requests.find({"project_id": project_id}, {"_id": 0})
+        .sort("created_at", -1)
+        .limit(20)
+    )
+
+
+@app.post("/api/projects/{project_id}/brand/requests")
+def create_brand_request(
+    project_id: int,
+    payload: ProjectUpdate,
+    user: dict = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    ensure_project_access(user, project_id)
+    p = db.projects.find_one({"id": project_id})
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    doc = {
+        "id": next_seq("brand_change_requests"),
+        "project_id": project_id,
+        "requested_by_user_id": user["id"],
+        "requested_by_name": user["name"],
+        "brand_what_we_do": (payload.brand_what_we_do or "").strip(),
+        "brand_identity": (payload.brand_identity or "").strip(),
+        "brand_website": (payload.brand_website or "").strip(),
+        "brand_voice": (payload.brand_voice or "").strip(),
+        "default_hashtags": (payload.default_hashtags or "").strip(),
+        "status": "PENDING_APPROVAL",
+        "rejection_reason": "",
+        "created_at": datetime.now(timezone.utc),
+    }
+    db.brand_change_requests.insert_one(doc)
+    _notify_reviewers(
+        db,
+        user,
+        p,
+        f"Brand Identity Request for {p['name']}",
+        f"{user['name']} submitted a Brand Identity update for {p['name']}.",
+    )
+    log_activity(user, "REQUEST_BRAND_PROFILE", f"Requested brand identity update for {p['name']}", project_id=project_id)
+    doc.pop("_id", None)
+    return doc
+
+
+@app.post("/api/brand-requests/{req_id}/approve")
+def approve_brand_request(
+    req_id: int,
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
+    db: Database = Depends(get_db),
+):
+    req_doc = db.brand_change_requests.find_one({"id": req_id})
+    if not req_doc:
+        raise HTTPException(status_code=404, detail="Request not found")
+    p = db.projects.find_one({"id": req_doc["project_id"]})
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    what_we_do = req_doc.get("brand_what_we_do", "")
+    identity = req_doc.get("brand_identity", "")
+    website = req_doc.get("brand_website", "")
+    voice = req_doc.get("brand_voice", "")
+    hashtags = req_doc.get("default_hashtags", "")
+    gist = build_brand_gist(p, what_we_do, identity, website, voice)
+
+    db.projects.update_one(
+        {"id": p["id"]},
+        {
+            "$set": {
+                "brand_what_we_do": what_we_do,
+                "brand_identity": identity,
+                "brand_website": website,
+                "brand_voice": voice,
+                "default_hashtags": hashtags,
+                "brand_gist": gist,
+                "updated_at": datetime.now(timezone.utc),
+            }
+        },
+    )
+    db.brand_change_requests.update_one(
+        {"id": req_id},
+        {"$set": {"status": "APPROVED", "approved_by": user["name"], "updated_at": datetime.now(timezone.utc)}},
+    )
+    log_activity(user, "APPROVE_BRAND_PROFILE", f"Approved brand identity #{req_id} for {p['name']}", project_id=p["id"])
+    return {"approved": True, "brand_gist": gist}
+
+
+@app.post("/api/brand-requests/{req_id}/reject")
+def reject_brand_request(
+    req_id: int,
+    payload: Optional[PostRejectIn] = None,
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
+    db: Database = Depends(get_db),
+):
+    req_doc = db.brand_change_requests.find_one({"id": req_id})
+    if not req_doc:
+        raise HTTPException(status_code=404, detail="Request not found")
+    reason = (payload.reason if payload else "").strip() or "Brand identity change rejected by reviewer."
+    db.brand_change_requests.update_one(
+        {"id": req_id},
+        {"$set": {"status": "REJECTED", "rejection_reason": reason, "updated_at": datetime.now(timezone.utc)}},
+    )
+    db.notifications.insert_one(
+        {
+            "id": next_seq("notifications"),
+            "user_id": req_doc["requested_by_user_id"],
+            "project_id": req_doc["project_id"],
+            "post_id": 0,
+            "type": "rejected",
+            "title": "Brand Identity Change Rejected",
+            "message": f"Rejected by {user['name']}: {reason}",
+            "is_read": False,
+            "created_at": datetime.now(timezone.utc),
+        }
+    )
+    log_activity(user, "REJECT_BRAND_PROFILE", f"Rejected brand identity #{req_id}: {reason}", project_id=req_doc["project_id"])
+    return {"rejected": True}
+
+
 @app.put("/api/projects/{project_id}/ai-keys", response_model=ProjectOut)
 def save_project_ai_keys(
     project_id: int,
@@ -1327,10 +1483,10 @@ def resume_single_post(
 @app.get("/api/calendar/template")
 def download_calendar_template():
     csv_content = (
-        "scheduled_at,post_type,topic_prompt,ai_provider,caption,hashtags\n"
-        "2026-12-26 10:00,photo,\"Minimalist winter espresso flatlay on warm wood table, morning sunlight\",gemini,\"\",\"\"\n"
-        "2026-12-27 18:30,carousel,\"3 cozy winter coffee recipes with cinnamon and dark chocolate\",openai,\"Warm up your weekend with these 3 recipes!\",\"#coffee #wintervibes #coffeelover\"\n"
-        "2026-12-28 20:00,reel,\"Vertical aesthetic pour-over coffee brewing slow motion\",gemini,\"\",\"\"\n"
+        "Date,Day,Posting Time (IST),Content Type,ID / Post #,Phase / Pillar,Format,Headline / Hook (On-Image Text),Visual Layout & Colors,AI Visual Prompt & Concept (Copy-Paste),Caption (Copy-Paste),Hashtags,Story Sticker / Highlight Action,Status\n"
+        "2026-12-26,Saturday,09:00 AM IST,Feed Post,Post 01,Phase 1: Brand Launch,Single Graphic (1080x1350),\"KNOW WHO TO CALL FIRST.\",\"Deep Navy (#0F172A) canvas with Crimson tag and crisp white headline.\",\"Flat front-facing 4:5 Instagram Single Graphic (1080x1350) on deep navy (#0F172A) with crisp white headline 'KNOW WHO TO CALL FIRST.' and clean footer.\",\"Keep verified emergency contacts ready before you need them.\",\"#TopThreeInCity #EmergencyReadiness #VerifiedServices\",\"Share to Story with Poll Sticker\",\"Scheduled\"\n"
+        "2026-12-26,Saturday,11:30 AM IST,Daily Story,Story 01,Daily Engagement,Static Story (1080x1920),\"Why We Built Top Three in City\",\"Deep Navy (#0F172A) & Off-White (#F8FAFC) editorial 9:16 template.\",\"Vertical 9:16 Instagram Story graphic on deep navy (#0F172A) and off-white (#F8FAFC) grid. Bold headline: 'Why We Built Top Three in City'.\",\"\",\"\",\"Poll Sticker: Have you bookmarked our directory?\",\"Scheduled\"\n"
+        "2026-12-26,Saturday,02:00 PM IST,Feed Post,Post 02,Phase 2: Walkthrough,Carousel (3 Slides),\"Slide 1: 3 Steps to Book Smarter | Slide 2: Pick City | Slide 3: Call Top 3\",\"Off-White (#F8FAFC) editorial infographic with Teal (#0D9488) badges.\",\"Slide 1: Bold title '3 Steps to Book Smarter'. Slide 2: Select your city in seconds. Slide 3: Call the verified Top 3 directly.\",\"No clutter, no login walls—just the Top 3 verified providers in your city.\",\"#HowItWorks #TopThreeInCity #LocalDirectory\",\"Share Slide 1 to Story\",\"Scheduled\"\n"
     )
     return PlainTextResponse(
         content=csv_content,
@@ -1467,6 +1623,7 @@ async def import_calendar_sheet(
             continue
         try:
             clean_dt = re.sub(r"\([^)]*\)", "", raw_dt).strip()
+            clean_dt = re.sub(r"\bist\b", "", clean_dt, flags=re.IGNORECASE).strip()
             sched = pd.to_datetime(clean_dt).to_pydatetime()
             if sched.tzinfo is None:
                 has_ist = any("ist" in str(c).lower() for c in df.columns)
@@ -1490,7 +1647,7 @@ async def import_calendar_sheet(
         raw_prov = _pick(row, ["ai_provider", "provider", "ai", "model"], ("provider",), default_provider).lower()
         ai_provider = "openai" if "openai" in raw_prov or "gpt" in raw_prov or "dall" in raw_prov else "gemini"
 
-        topic = _pick(row, ["topic_prompt", "prompt", "visual_prompt", "topic", "brief", "idea", "content", "description", "title"], ("visual", "slide", "prompt", "topic", "idea", "brief"))
+        topic = _pick(row, ["topic_prompt", "prompt", "visual_prompt", "topic", "brief", "idea", "content", "description", "title"], ("prompt", "visual", "slide", "topic", "idea", "brief"))
         raw_caption = _pick(row, ["caption", "post_caption", "copy", "text"], ("caption",))
         raw_hashtags = _pick(row, ["hashtags", "tags", "hash_tags"], ("hashtag",))
         caption = "" if post_type == "story" else raw_caption

@@ -6,7 +6,6 @@ import {
   History,
   KeyRound,
   Key,
-  Sparkles,
   Check,
   X,
   RefreshCw,
@@ -25,6 +24,7 @@ import {
   Play,
   Square,
   Maximize2,
+  Building2,
 } from "lucide-react";
 import { api, apiUrl, mediaUrl } from "../api";
 import { signInWithGooglePopup } from "../firebase";
@@ -330,7 +330,7 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
             disabled={busy}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-medium text-indigo-700 border border-indigo-200 disabled:opacity-50"
           >
-            <Sparkles className="w-3.5 h-3.5" />{" "}
+            <RefreshCw className="w-3.5 h-3.5" />{" "}
             {isGroupedCarousel ? `Generate ${5 - perSlideOptions} More / Slide` : `Generate ${5 - perSlideOptions} More`}
           </button>
         )}
@@ -467,6 +467,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [showSampleModal, setShowSampleModal] = useState(false);
 
   const [calDate, setCalDate] = useState("");
   const [calType, setCalType] = useState("photo");
@@ -499,8 +500,14 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   const [igUser, setIgUser] = useState(project.ig_username || "");
   const [igPass, setIgPass] = useState("");
   const [ig2fa, setIg2fa] = useState("");
-  const [brandVoice, setBrandVoice] = useState(project.brand_voice || "");
+  const cleanVoice = (v) => (v === "Modern, engaging, authentic brand voice." ? "" : v || "");
+  const [brandVoice, setBrandVoice] = useState(() => cleanVoice(project.brand_voice));
   const [defaultHashtags, setDefaultHashtags] = useState(project.default_hashtags || "");
+  const [brandWhatWeDo, setBrandWhatWeDo] = useState(project.brand_what_we_do || "");
+  const [brandIdentity, setBrandIdentity] = useState(project.brand_identity || "");
+  const [brandWebsite, setBrandWebsite] = useState(project.brand_website || "");
+  const [savingBrand, setSavingBrand] = useState(false);
+  const [brandRequests, setBrandRequests] = useState([]);
   const [geminiKey, setGeminiKey] = useState("");
   const [openaiKey, setOpenaiKey] = useState("");
   const [revealed, setRevealed] = useState({}); // { gemini_api_key: string, openai_api_key: string, ig_password: string }
@@ -508,8 +515,14 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   async function loadPosts() {
     setLoading(true);
     try {
-      const list = await api.listPosts(project.id);
+      const [list, bReqs, pReqs] = await Promise.all([
+        api.listPosts(project.id),
+        api.listBrandRequests(project.id).catch(() => []),
+        api.listIgProfileRequests(project.id).catch(() => []),
+      ]);
       setPosts(list);
+      setBrandRequests(bReqs);
+      setProfileRequests(pReqs);
     } finally {
       setLoading(false);
     }
@@ -519,8 +532,11 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     setIgUser(project.ig_username || "");
     setIgPass("");
     setIg2fa("");
-    setBrandVoice(project.brand_voice || "");
+    setBrandVoice(cleanVoice(project.brand_voice));
     setDefaultHashtags(project.default_hashtags || "");
+    setBrandWhatWeDo(project.brand_what_we_do || "");
+    setBrandIdentity(project.brand_identity || "");
+    setBrandWebsite(project.brand_website || "");
     setGeminiKey("");
     setOpenaiKey("");
     setRevealed({});
@@ -638,12 +654,28 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
 
   async function handleSaveBrand(e) {
     e.preventDefault();
-    await api.updateProject(project.id, {
-      brand_voice: brandVoice,
-      default_hashtags: defaultHashtags,
-    });
-    setNotice("Brand voice & default hashtags saved.");
-    await onRefreshProjects();
+    setSavingBrand(true);
+    try {
+      const payload = {
+        brand_voice: brandVoice,
+        default_hashtags: defaultHashtags,
+        brand_what_we_do: brandWhatWeDo,
+        brand_identity: brandIdentity,
+        brand_website: brandWebsite,
+      };
+      if (canApprove) {
+        await api.updateProject(project.id, payload);
+        toast.success("Brand identity saved & prompt gist cached.");
+      } else {
+        await api.requestBrandChange(project.id, payload);
+        toast.success("Brand identity change sent to Admin for approval.");
+      }
+      await refreshAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingBrand(false);
+    }
   }
 
   async function handleToggleReveal(field) {
@@ -681,8 +713,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   }
 
   const pendingPosts = posts.filter((p) => p.status === "PENDING_APPROVAL");
-  const calendarPosts = posts.filter((p) => p.status === "NEEDS_GENERATION" || p.status === "PAUSED");
-  const activeGenCount = posts.filter((p) => p.status === "NEEDS_GENERATION").length;
+  const calendarPosts = posts.filter((p) => p.status === "NEEDS_GENERATION" || p.status === "GENERATING" || p.status === "PAUSED");
+  const activeGenCount = posts.filter((p) => p.status === "NEEDS_GENERATION" || p.status === "GENERATING").length;
   const pausedCount = posts.filter((p) => p.status === "PAUSED").length;
 
   useEffect(() => {
@@ -735,12 +767,16 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     return () => clearTimeout(t);
   }, [notice, error]);
 
+  const hasUnapprovedProfile = profileRequests.some((r) => r.status === "PENDING_APPROVAL");
+  const hasUnapprovedBrand = brandRequests.some((r) => r.status === "PENDING_APPROVAL");
+
   const navItems = [
-    { id: "approval", label: "Approval Queue", icon: CheckSquare, count: pendingPosts.length },
+    { id: "approval", label: "Approval Queue", icon: CheckSquare, count: pendingPosts.length, hasAlert: pendingPosts.length > 0 },
     { id: "calendar", label: "Content Calendar", icon: Calendar, count: calendarPosts.length },
     { id: "manual", label: "Manual Upload", icon: Upload },
     { id: "history", label: "Scheduled & Logs", icon: History, count: historyPosts.length },
-    { id: "profile", label: "IG Profile", icon: Instagram },
+    { id: "profile", label: "IG Profile", icon: Instagram, hasAlert: hasUnapprovedProfile },
+    { id: "brand", label: "Brand Identity", icon: Building2, hasAlert: hasUnapprovedBrand },
     ...(canApprove ? [{ id: "credentials", label: "IG & AI Keys", icon: KeyRound }] : []),
   ];
 
@@ -788,7 +824,15 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
               >
                 <span className="flex items-center gap-2.5">
                   <Icon className="w-4 h-4" />
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.hasAlert && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        active ? "bg-rose-300" : "bg-rose-500"
+                      }`}
+                      title="Pending approval"
+                    />
+                  )}
                 </span>
                 {typeof item.count === "number" && (
                   <span
@@ -904,7 +948,14 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   Content Calendar Sheet (CSV / XLSX)
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSampleModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                >
+                  <Eye className="w-3.5 h-3.5" /> View Sample Format
+                </button>
                 <a
                   href={apiUrl("/calendar/template")}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
@@ -1098,7 +1149,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                       onClick={() => handleGenerateOne(p.id)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium"
                     >
-                      <Sparkles className="w-3.5 h-3.5" /> Generate Now
+                      <RefreshCw className="w-3.5 h-3.5" /> Generate Now
                     </button>
                     {canApprove && (
                       <button
@@ -1835,6 +1886,185 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
           </div>
         )}
 
+        {tab === "brand" && (
+          <div className="space-y-6">
+            <form
+              onSubmit={handleSaveBrand}
+              className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+            >
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-indigo-600" />
+                  Brand Identity &amp; Prompt Context
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {canApprove
+                    ? "A compact gist is cached once and prepended to every AI image & caption prompt so outputs stay on-brand."
+                    : "Submit changes below — an Admin or Super Admin will review and approve them."}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  What This Brand Does
+                </label>
+                <textarea
+                  rows={3}
+                  value={brandWhatWeDo}
+                  onChange={(e) => setBrandWhatWeDo(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Visual Identity, Colors &amp; What to Avoid
+                </label>
+                <textarea
+                  rows={3}
+                  value={brandIdentity}
+                  onChange={(e) => setBrandIdentity(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Website</label>
+                  <input
+                    value={brandWebsite}
+                    onChange={(e) => setBrandWebsite(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Brand Voice</label>
+                  <input
+                    value={brandVoice}
+                    onChange={(e) => setBrandVoice(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Default Hashtags</label>
+                <input
+                  value={defaultHashtags}
+                  onChange={(e) => setDefaultHashtags(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingBrand}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {savingBrand
+                    ? canApprove
+                      ? "Caching Gist..."
+                      : "Submitting..."
+                    : canApprove
+                    ? "Save & Cache Prompt Gist"
+                    : "Submit for Admin Approval"}
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-5 space-y-1.5">
+              <div className="text-xs font-bold text-indigo-900">Cached Prompt Gist (Injected into AI Prompts)</div>
+              <p className="text-xs text-indigo-800 leading-relaxed">
+                {project.brand_gist ? (
+                  project.brand_gist
+                ) : (
+                  <span className="text-indigo-500 italic">
+                    No cached gist yet. Fill in the fields above and save to generate one.
+                  </span>
+                )}
+              </p>
+            </div>
+
+            {brandRequests.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                <div className="text-xs font-bold text-slate-900">Brand Identity Change Requests</div>
+                <div className="space-y-2.5">
+                  {brandRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-slate-900">
+                            Requested by {req.requested_by_name}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              req.status === "APPROVED"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : req.status === "REJECTED"
+                                ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                : "bg-amber-50 text-amber-700 border border-amber-200"
+                            }`}
+                          >
+                            {req.status}
+                          </span>
+                        </div>
+                        {req.brand_what_we_do && (
+                          <div className="text-slate-700 line-clamp-2">
+                            <b>What it does:</b> {req.brand_what_we_do}
+                          </div>
+                        )}
+                        {req.brand_identity && (
+                          <div className="text-slate-600 line-clamp-2">
+                            <b>Identity:</b> {req.brand_identity}
+                          </div>
+                        )}
+                        {req.brand_website && (
+                          <div className="text-slate-600">
+                            <b>Website:</b> {req.brand_website}
+                          </div>
+                        )}
+                        {req.rejection_reason && (
+                          <div className="text-rose-600">{req.rejection_reason}</div>
+                        )}
+                      </div>
+                      {canApprove && req.status === "PENDING_APPROVAL" && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.approveBrandRequest(req.id);
+                              toast.success("Brand identity approved & gist cached.");
+                              await refreshAll();
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                          >
+                            Approve &amp; Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.rejectBrandRequest(req.id);
+                              toast.info("Brand identity request rejected.");
+                              await refreshAll();
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {tab === "credentials" && canApprove && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <form
@@ -1996,6 +2226,164 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
           </div>
         )}
       </div>
+      {showSampleModal && (
+        <div
+          onClick={() => setShowSampleModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-6xl max-h-[88vh] flex flex-col rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                  Content Calendar Sheet Format (14 Columns)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Supports .xlsx and .csv. Title/banner rows above the header row are automatically skipped.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={apiUrl("/calendar/template")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download Sample CSV
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowSampleModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-auto space-y-4">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full text-left text-[11px]">
+                  <thead className="bg-slate-900 text-white">
+                    <tr>
+                      {[
+                        "Date",
+                        "Day",
+                        "Posting Time (IST)",
+                        "Content Type",
+                        "ID / Post #",
+                        "Phase / Pillar",
+                        "Format",
+                        "Headline / Hook (On-Image Text)",
+                        "Visual Layout & Colors",
+                        "AI Visual Prompt & Concept (Copy-Paste)",
+                        "Caption (Copy-Paste)",
+                        "Hashtags",
+                        "Story Sticker / Highlight Action",
+                        "Status",
+                      ].map((col) => (
+                        <th key={col} className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                          {col}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    <tr className="hover:bg-slate-50">
+                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">2026-12-26</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Saturday</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">09:00 AM IST</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-semibold">Feed Post</span>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Post 01</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Phase 1: Launch</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">Single Graphic (1080x1350)</td>
+                      <td className="px-3 py-2.5 min-w-[180px] text-slate-700">KNOW WHO TO CALL FIRST.</td>
+                      <td className="px-3 py-2.5 min-w-[180px] text-slate-600">Deep Navy (#0F172A) canvas with Crimson tag</td>
+                      <td className="px-3 py-2.5 min-w-[240px] bg-indigo-50/40 text-slate-800">
+                        Flat front-facing 4:5 Instagram Single Graphic (1080x1350) on deep navy (#0F172A)...
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[200px] text-slate-700">
+                        Keep verified emergency contacts ready before you need them.
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[160px] text-indigo-700">#TopThreeInCity #Verified</td>
+                      <td className="px-3 py-2.5 min-w-[160px] text-slate-600">Share to Story with Poll</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-emerald-700 font-medium">Scheduled</td>
+                    </tr>
+                    <tr className="bg-amber-50/40 hover:bg-amber-50/70">
+                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">2026-12-26</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Saturday</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">11:30 AM IST</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">Daily Story</span>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Story 01</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Daily Engagement</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">Static Story (1080x1920)</td>
+                      <td className="px-3 py-2.5 min-w-[180px] text-slate-700">Why We Built Top Three in City</td>
+                      <td className="px-3 py-2.5 min-w-[180px] text-slate-600">Navy &amp; Off-White 9:16 template</td>
+                      <td className="px-3 py-2.5 min-w-[240px] bg-indigo-50/40 text-slate-800">
+                        Vertical 9:16 Instagram Story graphic on deep navy (#0F172A)...
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[200px] text-slate-400 italic">N/A (Stories have no caption)</td>
+                      <td className="px-3 py-2.5 min-w-[160px] text-slate-400 italic">N/A</td>
+                      <td className="px-3 py-2.5 min-w-[160px] text-slate-600">Poll Sticker</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-emerald-700 font-medium">Scheduled</td>
+                    </tr>
+                    <tr className="hover:bg-slate-50">
+                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">2026-12-26</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Saturday</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">02:00 PM IST</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-semibold">Feed Post</span>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Post 02</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">Walkthrough</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">Carousel (3 Slides)</td>
+                      <td className="px-3 py-2.5 min-w-[180px] text-slate-700">
+                        Slide 1: 3 Steps... / Slide 2: Pick City / Slide 3: Call Top 3
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[180px] text-slate-600">Off-White (#F8FAFC) infographic</td>
+                      <td className="px-3 py-2.5 min-w-[240px] bg-indigo-50/40 text-slate-800">
+                        Slide 1: Title card. Slide 2: Select city. Slide 3: Call Top 3 directly.
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[200px] text-slate-700">
+                        No clutter—just the Top 3 verified providers in your city.
+                      </td>
+                      <td className="px-3 py-2.5 min-w-[160px] text-indigo-700">#HowItWorks #TopThreeInCity</td>
+                      <td className="px-3 py-2.5 min-w-[160px] text-slate-600">Share Slide 1 to Story</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-emerald-700 font-medium">Scheduled</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">Date &amp; Time</div>
+                  <p className="text-slate-600 mt-1">
+                    Uses <strong>Date</strong> + <strong>Posting Time (IST)</strong> (e.g. <code>09:00 AM IST</code>).
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">Format Detection</div>
+                  <p className="text-slate-600 mt-1">
+                    <strong>Carousel (N Slides)</strong> generates N×3 options; <strong>Story</strong> generates 9:16 with no caption/hashtags.
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">AI Prompt Column</div>
+                  <p className="text-slate-600 mt-1">
+                    Reads <strong>AI Visual Prompt &amp; Concept (Copy-Paste)</strong> first, falling back to Visual/Topic columns.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

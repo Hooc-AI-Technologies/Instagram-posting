@@ -25,6 +25,9 @@ async function req(path, options = {}) {
   const token = getToken();
   const headers = { ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (options.body && !(options.body instanceof FormData) && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
 
   const res = await fetch(`${BASE}${path}`, { ...options, headers });
   if (res.status === 401) {
@@ -173,6 +176,20 @@ export const api = {
     req(`/ig-profile-requests/${reqId}/approve`, { method: "POST" }),
   rejectIgProfileRequest: (reqId, reason = "") =>
     req(`/ig-profile-requests/${reqId}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }),
+  listBrandRequests: (id) => req(`/projects/${id}/brand/requests`),
+  requestBrandChange: (id, data) =>
+    req(`/projects/${id}/brand/requests`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  approveBrandRequest: (reqId) =>
+    req(`/brand-requests/${reqId}/approve`, { method: "POST" }),
+  rejectBrandRequest: (reqId, reason = "") =>
+    req(`/brand-requests/${reqId}/reject`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason }),

@@ -5,9 +5,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  Sparkles,
   Trash2,
-  ArrowRight,
   FolderKanban,
 } from "lucide-react";
 import { api } from "../api";
@@ -203,19 +201,13 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
                   </div>
                   <div className="rounded-xl bg-slate-50 p-2">
                     <div className="text-base font-bold text-indigo-600">{p.needs_generation_count}</div>
-                    <div className="text-[11px] text-slate-500 flex items-center justify-center gap-1">
-                      <Sparkles className="w-3 h-3" /> To Gen
-                    </div>
+                    <div className="text-[11px] text-slate-500">To Gen</div>
                   </div>
                   <div className="rounded-xl bg-slate-50 p-2">
                     <div className="text-base font-bold text-emerald-600">{p.published_count}</div>
                     <div className="text-[11px] text-slate-500">Posted</div>
                   </div>
                 </div>
-              </div>
-
-              <div className="mt-4 flex items-center justify-end text-xs font-semibold text-indigo-600 group-hover:translate-x-0.5 transition">
-                Open Client Panel <ArrowRight className="w-3.5 h-3.5 ml-1" />
               </div>
             </div>
           ))}

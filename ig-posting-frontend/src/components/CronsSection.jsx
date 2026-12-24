@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { RefreshCw, Activity, CheckCircle2, AlertCircle, Sparkles, Clock } from "lucide-react";
+import { RefreshCw, Activity, CheckCircle2, AlertCircle, Clock } from "lucide-react";
 import { api } from "../api";
 
 export default function CronsSection() {
@@ -41,7 +41,7 @@ export default function CronsSection() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3">
-            <Sparkles className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+            <RefreshCw className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
             <div>
               <div className="text-xs font-semibold text-slate-900">
                 1. Instant AI Generation on Calendar Upload
