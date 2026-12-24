@@ -114,6 +114,7 @@ def _to_user_out(u: dict) -> UserOut:
         name=u["name"],
         email=u["email"],
         role=u["role"],
+        all_projects=u.get("all_projects", True),
         assigned_project_ids=u.get("assigned_project_ids", []),
         is_active=u.get("is_active", True),
         created_at=u["created_at"],
@@ -266,6 +267,7 @@ def create_user(
         "name": payload.name.strip() or email.split("@")[0],
         "email": email,
         "role": target_role,
+        "all_projects": payload.all_projects,
         "assigned_project_ids": payload.assigned_project_ids,
         "is_active": True,
         "created_by_user_id": user["id"],
@@ -299,6 +301,8 @@ def update_user(
         if user["role"] == ROLE_ADMIN and new_role != ROLE_POSTER:
             raise HTTPException(status_code=403, detail="Admins cannot promote users above Content Creator.")
         updates["role"] = new_role
+    if payload.all_projects is not None:
+        updates["all_projects"] = payload.all_projects
     if payload.assigned_project_ids is not None:
         updates["assigned_project_ids"] = payload.assigned_project_ids
     if payload.is_active is not None:
@@ -474,8 +478,8 @@ def update_settings(
 @app.get("/api/projects", response_model=List[ProjectOut])
 def list_projects(user: dict = Depends(get_current_user), db: Database = Depends(get_db)):
     query = {}
-    if user["role"] == ROLE_POSTER and user.get("assigned_project_ids"):
-        query = {"id": {"$in": user["assigned_project_ids"]}}
+    if user["role"] == ROLE_POSTER and not user.get("all_projects", True):
+        query = {"id": {"$in": user.get("assigned_project_ids", [])}}
     projects = list(db.projects.find(query).sort("created_at", -1))
     return [_to_project_out(db, p) for p in projects]
 
@@ -1475,6 +1479,8 @@ async def import_calendar_sheet(
         raw_type = _pick(row, ["post_type", "type", "format", "ig_format", "post_format", "content_type", "media_type"], ("format", "type"), "photo").lower()
         if "carousel" in raw_type:
             post_type = "carousel"
+        elif "story" in raw_type or "stories" in raw_type:
+            post_type = "story"
         elif "reel" in raw_type or "video" in raw_type:
             post_type = "reel"
         else:

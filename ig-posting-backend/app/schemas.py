@@ -11,12 +11,14 @@ class UserCreateIn(BaseModel):
     name: str = ""
     email: str = Field(..., min_length=3, max_length=160)
     role: str = "poster"  # super_admin | admin | poster
+    all_projects: bool = True
     assigned_project_ids: List[int] = []
 
 
 class UserUpdateIn(BaseModel):
     name: Optional[str] = None
     role: Optional[str] = None
+    all_projects: Optional[bool] = None
     assigned_project_ids: Optional[List[int]] = None
     is_active: Optional[bool] = None
 
@@ -26,6 +28,7 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: str
+    all_projects: bool = True
     assigned_project_ids: List[int]
     is_active: bool
     created_at: datetime

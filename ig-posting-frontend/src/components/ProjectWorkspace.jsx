@@ -772,6 +772,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                     <option value="photo">Single Photo</option>
                     <option value="carousel">Carousel</option>
                     <option value="reel">Reel</option>
+                    <option value="story">Story (9:16)</option>
                   </select>
                 </div>
                 <div>

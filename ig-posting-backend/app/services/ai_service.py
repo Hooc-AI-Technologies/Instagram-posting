@@ -117,7 +117,7 @@ def generate_images_for_post(
     start_index: int = 0,
     _allow_fallback: bool = True,
 ) -> List[str]:
-    aspect = "9:16" if post_type == "reel" else "1:1"
+    aspect = "9:16" if post_type in ("reel", "story") else "1:1"
     if post_type == "carousel" and start_index == 0:
         slide_count, slide_prompts = extract_carousel_slides(topic_prompt)
         prompts_to_gen = [
@@ -140,7 +140,7 @@ def generate_images_for_post(
             from openai import OpenAI
 
             client = OpenAI(api_key=api_key)
-            size = "1024x1536" if post_type == "reel" else "1024x1024"
+            size = "1024x1536" if post_type in ("reel", "story") else "1024x1024"
             for idx, variant_prompt in enumerate(prompts_to_gen):
                 resp = None
                 last_err = None
@@ -150,7 +150,7 @@ def generate_images_for_post(
                             model=img_model,
                             prompt=variant_prompt,
                             n=1,
-                            size="1024x1792" if (img_model == "dall-e-3" and post_type == "reel") else size,
+                            size="1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size,
                         )
                         break
                     except Exception as exc:

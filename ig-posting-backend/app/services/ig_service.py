@@ -113,12 +113,37 @@ def publish_to_instagram(
     elif post_type == "reel":
         thumb = _resolve_media_path(cover_image_url) if cover_image_url else None
         media = cl.clip_upload(local_paths[0], full_caption, thumbnail=thumb)
+    elif post_type == "story":
+        p = local_paths[0]
+        if p.suffix.lower() in {".mp4", ".mov", ".webm"}:
+            media = cl.video_upload_to_story(p, caption=full_caption)
+        else:
+            media = cl.photo_upload_to_story(p, caption=full_caption)
     else:
         raise ValueError(f"Unsupported post_type: {post_type}")
 
     media_id = str(getattr(media, "pk", "") or getattr(media, "id", ""))
     code = getattr(media, "code", "")
     permalink = f"https://www.instagram.com/p/{code}/" if code else ""
+
+    # Auto-share every feed post (photo / carousel / reel) to Stories as well
+    if post_type in {"photo", "carousel", "reel"}:
+        first_path = local_paths[0]
+        is_video = first_path.suffix.lower() in {".mp4", ".mov", ".webm"}
+        try:
+            if is_video:
+                cl.video_upload_to_story(first_path, medias=[media])
+            else:
+                cl.photo_upload_to_story(first_path, medias=[media])
+        except Exception:
+            try:
+                if is_video:
+                    cl.video_upload_to_story(first_path)
+                else:
+                    cl.photo_upload_to_story(first_path)
+            except Exception:
+                pass
+
     return media_id, permalink
 
 

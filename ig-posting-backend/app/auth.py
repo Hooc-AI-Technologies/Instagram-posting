@@ -113,6 +113,8 @@ def require_roles(*allowed_roles: str):
 def ensure_project_access(user: dict, project_id: int) -> None:
     if user.get("role") in (ROLE_SUPER_ADMIN, ROLE_ADMIN):
         return
+    if user.get("all_projects", True):
+        return
     assigned: List[int] = user.get("assigned_project_ids", [])
-    if assigned and project_id not in assigned:
+    if project_id not in assigned:
         raise HTTPException(status_code=403, detail="You are not assigned to this project.")

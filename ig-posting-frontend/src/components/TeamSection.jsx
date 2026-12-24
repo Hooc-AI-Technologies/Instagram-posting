@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   UserPlus,
   Trash2,
@@ -9,8 +9,90 @@ import {
   X,
   ArrowLeft,
   ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import { api } from "../api";
+
+function ProjectAccessDropdown({ projects, allProjects, selectedIds, onChangeAll, onToggleProject }) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    function handleOutside(e) {
+      if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const selectedNames = selectedIds
+    .map((pid) => projects.find((p) => p.id === pid)?.name)
+    .filter(Boolean);
+
+  const summaryText = allProjects
+    ? `All Client Projects (${projects.length})`
+    : selectedNames.length > 0
+    ? selectedNames.join(", ")
+    : "No projects selected";
+
+  return (
+    <div ref={boxRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 hover:border-slate-400 text-xs text-slate-900 flex items-center justify-between gap-2 text-left transition"
+      >
+        <span className="truncate font-medium">{summaryText}</span>
+        <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="absolute z-30 mt-1.5 w-full rounded-lg bg-white border border-slate-200 shadow-xl py-1 max-h-60 overflow-y-auto">
+          <label className="px-3 py-2 hover:bg-slate-50 flex items-center justify-between cursor-pointer border-b border-slate-100">
+            <span className="text-xs font-semibold text-slate-900">All Client Projects</span>
+            <input
+              type="checkbox"
+              checked={allProjects}
+              onChange={(e) => onChangeAll(e.target.checked)}
+              className="rounded border-slate-300 text-indigo-600"
+            />
+          </label>
+
+          {!allProjects && (
+            <div className="divide-y divide-slate-50">
+              {projects.length === 0 ? (
+                <div className="px-3 py-3 text-xs text-slate-400 text-center">No client projects yet.</div>
+              ) : (
+                projects.map((p) => {
+                  const checked = selectedIds.includes(p.id);
+                  return (
+                    <label
+                      key={p.id}
+                      className="px-3 py-2 hover:bg-indigo-50/50 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-slate-900 truncate">{p.name}</div>
+                        {p.ig_username && (
+                          <div className="text-[11px] text-slate-400 truncate">@{p.ig_username}</div>
+                        )}
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onToggleProject(p.id)}
+                        className="rounded border-slate-300 text-indigo-600 shrink-0"
+                      />
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const ACTION_BADGE = {
   APPROVE_POST: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -29,6 +111,7 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
   const [showAddModal, setShowAddModal] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [addAllProjects, setAddAllProjects] = useState(true);
   const [assignedIds, setAssignedIds] = useState([]);
 
   const [selectedUser, setSelectedUser] = useState(null);
@@ -37,6 +120,7 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
 
   const [isEditingDetail, setIsEditingDetail] = useState(false);
   const [editRole, setEditRole] = useState("poster");
+  const [editAllProjects, setEditAllProjects] = useState(true);
   const [editProjects, setEditProjects] = useState([]);
 
   const [error, setError] = useState("");
@@ -77,6 +161,7 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
   async function openUserDetail(u) {
     setSelectedUser(u);
     setEditRole(u.role);
+    setEditAllProjects(u.all_projects ?? true);
     setEditProjects(u.assigned_project_ids || []);
     setIsEditingDetail(false);
     setLoadingActivity(true);
@@ -92,7 +177,8 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
     if (!selectedUser) return;
     await api.updateUser(selectedUser.id, {
       role: isSuper ? editRole : selectedUser.role,
-      assigned_project_ids: editRole === "poster" ? editProjects : [],
+      all_projects: editRole === "poster" ? editAllProjects : true,
+      assigned_project_ids: editRole === "poster" && !editAllProjects ? editProjects : [],
     });
     setIsEditingDetail(false);
     setNotice(`Updated permissions for ${selectedUser.email}.`);
@@ -110,10 +196,12 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
         email: email.trim(),
         name: name.trim(),
         role: targetRole,
-        assigned_project_ids: isAdminsView ? [] : assignedIds,
+        all_projects: isAdminsView ? true : addAllProjects,
+        assigned_project_ids: isAdminsView || addAllProjects ? [] : assignedIds,
       });
       setEmail("");
       setName("");
+      setAddAllProjects(true);
       setAssignedIds([]);
       setShowAddModal(false);
       setNotice(
@@ -207,11 +295,11 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
           <div className="rounded-lg border border-slate-200 bg-white p-4">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Project Scope</div>
             <div className="text-xs font-semibold text-slate-800 mt-2 truncate">
-              {selectedUser.role !== "poster"
+              {selectedUser.role !== "poster" || selectedUser.all_projects !== false
                 ? "All Projects"
                 : assignedNames.length
                 ? assignedNames.join(", ")
-                : "All Projects"}
+                : "No Projects Assigned"}
             </div>
           </div>
         </div>
@@ -233,31 +321,18 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
                 </select>
               </div>
             )}
-            {editRole === "poster" && projects.length > 0 && (
-              <div>
-                <div className="text-[11px] font-medium text-slate-600 mb-1.5">
-                  Visible Client Projects (leave unchecked for all):
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {projects.map((p) => (
-                    <label
-                      key={p.id}
-                      className={`cursor-pointer px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 ${
-                        editProjects.includes(p.id)
-                          ? "bg-indigo-50 border-indigo-500 text-indigo-700 font-medium"
-                          : "bg-slate-50 border-slate-200 text-slate-600"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={editProjects.includes(p.id)}
-                        onChange={() => toggleEditProject(p.id)}
-                        className="hidden"
-                      />
-                      {p.name}
-                    </label>
-                  ))}
-                </div>
+            {editRole === "poster" && (
+              <div className="max-w-md">
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Project Access
+                </label>
+                <ProjectAccessDropdown
+                  projects={projects}
+                  allProjects={editAllProjects}
+                  selectedIds={editProjects}
+                  onChangeAll={setEditAllProjects}
+                  onToggleProject={toggleEditProject}
+                />
               </div>
             )}
             <div className="flex justify-end">
@@ -410,7 +485,11 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
                       </td>
                       {!isAdminsView && (
                         <td className="py-3 px-4 text-slate-600">
-                          {assignedNames.length ? assignedNames.join(", ") : "All Client Projects"}
+                          {u.all_projects !== false
+                            ? "All Client Projects"
+                            : assignedNames.length
+                            ? assignedNames.join(", ")
+                            : "No Projects Assigned"}
                         </td>
                       )}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -485,31 +564,18 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
               />
             </div>
 
-            {!isAdminsView && projects.length > 0 && (
+            {!isAdminsView && (
               <div>
-                <div className="text-xs font-medium text-slate-700 mb-1.5">
-                  Assign Client Projects (leave unchecked for all):
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {projects.map((p) => (
-                    <label
-                      key={p.id}
-                      className={`cursor-pointer px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition ${
-                        assignedIds.includes(p.id)
-                          ? "bg-indigo-50 border-indigo-500 text-indigo-700"
-                          : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={assignedIds.includes(p.id)}
-                        onChange={() => toggleProject(p.id)}
-                        className="hidden"
-                      />
-                      {p.name}
-                    </label>
-                  ))}
-                </div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Project Access
+                </label>
+                <ProjectAccessDropdown
+                  projects={projects}
+                  allProjects={addAllProjects}
+                  selectedIds={assignedIds}
+                  onChangeAll={setAddAllProjects}
+                  onToggleProject={toggleProject}
+                />
               </div>
             )}
 
