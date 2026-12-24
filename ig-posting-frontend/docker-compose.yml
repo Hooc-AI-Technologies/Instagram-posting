@@ -8,7 +8,7 @@ services:
     container_name: ig-posting-frontend
     restart: unless-stopped
     ports:
-      - "${PORT:-3000}:80"
+      - "${PORT:-5075}:80"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
       interval: 30s

@@ -34,7 +34,7 @@ jobs:
             docker image prune -f
 
             PORT_VAL=$(grep -E '^PORT=' .env 2>/dev/null | cut -d '=' -f2 | tr -d '\r' || true)
-            PORT_VAL=${PORT_VAL:-3000}
+            PORT_VAL=${PORT_VAL:-5075}
 
             echo "Waiting for frontend healthcheck on port $PORT_VAL..."
             for i in $(seq 1 12); do
