@@ -1,0 +1,50 @@
+name: Deploy Frontend to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ig-posting-frontend/**"
+      - ".github/workflows/deploy-frontend.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy frontend over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_PORT || 22 }}
+          script_stop: true
+          script: |
+            DEPLOY_DIR="${{ vars.EC2_DEPLOY_PATH || '/home/username/Instagram-posting' }}"
+            cd "$DEPLOY_DIR"
+
+            git fetch origin main
+            git pull --ff-only origin main
+
+            cd ig-posting-frontend
+            docker compose up -d --build --remove-orphans
+            docker image prune -f
+
+            PORT_VAL=$(grep -E '^PORT=' .env 2>/dev/null | cut -d '=' -f2 | tr -d '\r' || true)
+            PORT_VAL=${PORT_VAL:-3000}
+
+            echo "Waiting for frontend healthcheck on port $PORT_VAL..."
+            for i in $(seq 1 12); do
+              if curl -fsS "http://127.0.0.1:${PORT_VAL}/" >/dev/null; then
+                echo "Frontend is healthy!"
+                exit 0
+              fi
+              sleep 5
+            done
+
+            echo "Frontend healthcheck failed. Recent logs:"
+            docker compose logs --tail=50 frontend
+            exit 1
