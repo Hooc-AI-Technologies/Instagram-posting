@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     MONGODB_DB: str = "ig_posting"
     FIREBASE_CREDENTIALS_PATH: str = str(DATA_DIR / "firebase-service-account.json")
     SUPER_ADMIN_EMAIL: str = ""
+    AWS_ACCESS_KEY_ID: str = ""
+    AWS_SECRET_ACCESS_KEY: str = ""
+    AWS_REGION: str = "ap-south-1"
+    S3_BUCKET_NAME: str = ""
+    S3_PREFIX: str = "igposting"
 
     class Config:
         env_file = str(BASE_DIR / ".env")

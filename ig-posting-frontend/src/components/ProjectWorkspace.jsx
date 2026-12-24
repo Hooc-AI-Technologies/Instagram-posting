@@ -37,8 +37,9 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
   const isGroupedCarousel =
     post.post_type === "carousel" &&
     post.source_mode === "ai" &&
-    options.length >= slideCount * 3;
+    options.length >= slideCount * 2;
   const perSlideOptions = isGroupedCarousel ? Math.floor(options.length / slideCount) : options.length;
+  const genLimitReached = post.source_mode === "ai" && perSlideOptions >= 4;
 
   const [selected, setSelected] = useState(() => {
     if (post.selected_media?.length) return post.selected_media;
@@ -324,17 +325,17 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
             className="hidden"
           />
         </label>
-        {post.source_mode === "ai" && perSlideOptions < 5 && (
+        {post.source_mode === "ai" && !genLimitReached && (
           <button
             onClick={handleGenerateMore}
             disabled={busy}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-medium text-indigo-700 border border-indigo-200 disabled:opacity-50"
           >
             <RefreshCw className="w-3.5 h-3.5" />{" "}
-            {isGroupedCarousel ? `Generate ${5 - perSlideOptions} More / Slide` : `Generate ${5 - perSlideOptions} More`}
+            {isGroupedCarousel ? "Generate 1 More / Slide" : "Generate 1 More"}
           </button>
         )}
-        {post.source_mode === "ai" && (
+        {post.source_mode === "ai" && !genLimitReached && (
           <button
             onClick={() => {
               setEditedPrompt(post.topic_prompt || "");
@@ -345,6 +346,11 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
           >
             <RefreshCw className="w-3.5 h-3.5" /> Regenerate
           </button>
+        )}
+        {genLimitReached && (
+          <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-500 text-[11px] font-medium">
+            Limit reached (4/4) — pick above or Upload Manual
+          </span>
         )}
         {canApprove ? (
           <>

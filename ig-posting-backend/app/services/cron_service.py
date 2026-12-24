@@ -73,7 +73,7 @@ def run_generation_cron() -> dict:
                         topic_prompt=item.get("topic_prompt", ""),
                         brand_voice=project.get("brand_voice", ""),
                         post_type=item.get("post_type", "photo"),
-                        count=3,
+                        count=2,
                     )
                     col.update_one(
                         {"id": item["id"]},

@@ -1798,7 +1798,7 @@ def generate_now_for_post(
             topic_prompt=item.get("topic_prompt", ""),
             brand_voice=project.get("brand_voice", ""),
             post_type=item.get("post_type", "photo"),
-            count=3,
+            count=2,
         )
         col.update_one(
             {"id": post_id},
@@ -1836,9 +1836,8 @@ def generate_more_for_post(
     if item.get("post_type") == "carousel":
         slide_count = max(1, item.get("carousel_slides", 3))
         per_slide = len(existing) // slide_count
-        remaining_per_slide = max(0, 5 - per_slide)
-        if remaining_per_slide == 0:
-            return _to_post_out(item)
+        if per_slide >= 4:
+            raise HTTPException(status_code=400, detail="Generation limit (4) reached. Select an existing option or upload manually.")
         new_urls = generate_images_for_post(
             project=project,
             project_id=project["id"],
@@ -1847,19 +1846,18 @@ def generate_more_for_post(
             topic_prompt=item.get("topic_prompt", ""),
             brand_voice=project.get("brand_voice", ""),
             post_type="carousel",
-            count=remaining_per_slide,
+            count=1,
             start_index=per_slide,
         )
         # Merge into per-slide groups: [S1_old + S1_new, S2_old + S2_new, ...]
         merged: List[str] = []
         for s in range(slide_count):
             merged.extend(existing[s * per_slide : (s + 1) * per_slide])
-            merged.extend(new_urls[s * remaining_per_slide : (s + 1) * remaining_per_slide])
+            merged.extend(new_urls[s : s + 1])
         updated_options = merged
     else:
-        remaining = max(0, 5 - len(existing))
-        if remaining == 0:
-            return _to_post_out(item)
+        if len(existing) >= 4:
+            raise HTTPException(status_code=400, detail="Generation limit (4) reached. Select an existing option or upload manually.")
         new_urls = generate_images_for_post(
             project=project,
             project_id=project["id"],
@@ -1868,7 +1866,7 @@ def generate_more_for_post(
             topic_prompt=item.get("topic_prompt", ""),
             brand_voice=project.get("brand_voice", ""),
             post_type=item.get("post_type", "photo"),
-            count=remaining,
+            count=1,
             start_index=len(existing),
         )
         updated_options = existing + new_urls
@@ -2059,6 +2057,17 @@ def mark_for_regenerate(
     if not item:
         raise HTTPException(status_code=404, detail="Post not found")
     ensure_project_access(user, item["project_id"])
+    existing = item.get("generated_options", [])
+    per_slide = (
+        len(existing) // max(1, item.get("carousel_slides", 3))
+        if item.get("post_type") == "carousel"
+        else len(existing)
+    )
+    if per_slide >= 4:
+        raise HTTPException(
+            status_code=400,
+            detail="Generation limit (4) reached. Select from existing copies or upload manually.",
+        )
     updates = {
         "status": "NEEDS_GENERATION",
         "generated_options": [],
