@@ -32,10 +32,13 @@ import { useToast } from "./ToastContext";
 
 function IgAvatar({ src, name, sizeClass = "w-8 h-8 text-xs" }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   if (src && !failed) {
     return (
       <img
-        src={src}
+        src={mediaUrl(src)}
         alt={name || "IG"}
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
@@ -760,6 +763,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     return () => clearInterval(timer);
   }, [activeGenCount, project.id]);
   const rejectedPosts = posts.filter((p) => p.status === "REJECTED");
+  const scheduledCount = posts.filter((p) => p.status === "APPROVED" || p.status === "PUBLISHING").length;
   const historyPosts = posts.filter((p) =>
     ["APPROVED", "PUBLISHING", "PUBLISHED", "FAILED", "REJECTED"].includes(p.status)
   );
@@ -808,7 +812,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     { id: "approval", label: "Approval Queue", icon: CheckSquare, count: pendingPosts.length, hasAlert: pendingPosts.length > 0 },
     { id: "calendar", label: "Content Calendar", icon: Calendar, count: calendarPosts.length },
     { id: "manual", label: "Manual Upload", icon: Upload },
-    { id: "history", label: "Scheduled & Logs", icon: History, count: historyPosts.length },
+    { id: "history", label: "Scheduled & Logs", icon: History, count: scheduledCount },
     { id: "profile", label: "IG Profile", icon: Instagram, hasAlert: hasUnapprovedProfile },
     { id: "brand", label: "Brand Identity", icon: Building2, hasAlert: hasUnapprovedBrand },
     ...(canApprove ? [{ id: "credentials", label: "IG & AI Keys", icon: KeyRound }] : []),
