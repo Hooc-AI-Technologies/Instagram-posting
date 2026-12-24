@@ -116,9 +116,9 @@ def publish_to_instagram(
     elif post_type == "story":
         p = local_paths[0]
         if p.suffix.lower() in {".mp4", ".mov", ".webm"}:
-            media = cl.video_upload_to_story(p, caption=full_caption)
+            media = cl.video_upload_to_story(p)
         else:
-            media = cl.photo_upload_to_story(p, caption=full_caption)
+            media = cl.photo_upload_to_story(p)
     else:
         raise ValueError(f"Unsupported post_type: {post_type}")
 

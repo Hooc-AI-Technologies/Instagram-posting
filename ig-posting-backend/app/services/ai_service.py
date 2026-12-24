@@ -2,11 +2,12 @@ import base64
 import json
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import List, Tuple
 import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 from app.config import MEDIA_DIR
 from app.services.config_service import get_project_ai_key
 
@@ -18,7 +19,11 @@ def _project_media_dir(project_id: int) -> Path:
 
 
 def _save_image_bytes(
-    raw_bytes: bytes, project_id: int, prefix: str, strip_corner_watermark: bool = False
+    raw_bytes: bytes,
+    project_id: int,
+    prefix: str,
+    strip_corner_watermark: bool = False,
+    story_9_16: bool = False,
 ) -> str:
     out_dir = _project_media_dir(project_id)
     filename = f"{prefix}_{uuid.uuid4().hex[:10]}.jpg"
@@ -30,6 +35,8 @@ def _save_image_bytes(
         crop_w = int(w * 0.94)
         crop_h = int(h * 0.94)
         img = img.crop((0, 0, crop_w, crop_h)).resize((w, h), Image.Resampling.LANCZOS)
+    if story_9_16:
+        img = ImageOps.fit(img, (1080, 1920), method=Image.Resampling.LANCZOS)
     img.save(out_path, format="JPEG", quality=92)
     return f"/media/project_{project_id}/generated/{filename}"
 
@@ -139,11 +146,16 @@ def generate_images_for_post(
         for i, sp in enumerate(slide_prompts):
             for v in range(count):
                 prompts_to_gen.append(
-                    f"Instagram carousel slide {i + 1}/{slide_count} (Variation #{start_index + v + 1}). Brand style: {brand_voice}. {sp}. High quality, clean composition, no watermarks."
+                    f"IG carousel slide {i + 1}/{slide_count} (var #{start_index + v + 1}): {sp}. Clean, no watermarks."
                 )
+    elif post_type == "story":
+        prompts_to_gen = [
+            f"Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {topic_prompt}. Edge-to-edge 9:16 portrait layout, no square borders, no watermarks."
+            for idx in range(count)
+        ]
     else:
         prompts_to_gen = [
-            f"Instagram {post_type} visual. Brand style: {brand_voice}. Subject: {topic_prompt}. High quality, clean composition, no watermarks. (Creative variation #{start_index + idx + 1})"
+            f"IG {post_type} visual (var #{start_index + idx + 1}): {topic_prompt}. Clean, no watermarks."
             for idx in range(count)
         ]
 
@@ -158,17 +170,21 @@ def generate_images_for_post(
 
             client = OpenAI(api_key=api_key)
             size = "1024x1536" if post_type in ("reel", "story") else "1024x1024"
-            for idx, variant_prompt in enumerate(prompts_to_gen):
+
+            def _gen_one_openai(idx: int, variant_prompt: str) -> str:
                 resp = None
                 last_err = None
                 for img_model in ["gpt-image-2", "gpt-image-1", "dall-e-3"]:
                     try:
-                        resp = client.images.generate(
-                            model=img_model,
-                            prompt=variant_prompt,
-                            n=1,
-                            size="1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size,
-                        )
+                        kwargs = {
+                            "model": img_model,
+                            "prompt": variant_prompt,
+                            "n": 1,
+                            "size": "1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size,
+                        }
+                        if img_model.startswith("gpt-image"):
+                            kwargs["quality"] = "high"
+                        resp = client.images.generate(**kwargs)
                         break
                     except Exception as exc:
                         last_err = exc
@@ -181,7 +197,13 @@ def generate_images_for_post(
                     raw = httpx.get(item.url, timeout=60.0).content
                 else:
                     raise RuntimeError("OpenAI returned no image data.")
-                saved_urls.append(_save_image_bytes(raw, project_id, f"post{post_id}_v{start_index + idx + 1}"))
+                return _save_image_bytes(
+                    raw, project_id, f"post{post_id}_v{start_index + idx + 1}", story_9_16=(post_type == "story")
+                )
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futures = [pool.submit(_gen_one_openai, idx, vp) for idx, vp in enumerate(prompts_to_gen)]
+                saved_urls = [f.result() for f in futures]
             return saved_urls
         except Exception:
             if _allow_fallback and get_project_ai_key(project, "gemini"):
@@ -222,7 +244,13 @@ def generate_images_for_post(
             if not raw:
                 raise RuntimeError("Gemini returned no image data.")
             saved_urls.append(
-                _save_image_bytes(raw, project_id, f"post{post_id}_v{start_index + idx + 1}", strip_corner_watermark=True)
+                _save_image_bytes(
+                    raw,
+                    project_id,
+                    f"post{post_id}_v{start_index + idx + 1}",
+                    strip_corner_watermark=True,
+                    story_9_16=(post_type == "story"),
+                )
             )
         return saved_urls
     except Exception:

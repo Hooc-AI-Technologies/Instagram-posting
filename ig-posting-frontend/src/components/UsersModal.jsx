@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { X, UserPlus, Trash2, Shield } from "lucide-react";
 import { api } from "../api";
+import { useToast } from "./ToastContext";
 
 export default function UsersModal({ currentUser, projects, onClose }) {
+  const { toast, confirmDialog } = useToast();
   const [users, setUsers] = useState([]);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -51,8 +53,15 @@ export default function UsersModal({ currentUser, projects, onClose }) {
   }
 
   async function handleDelete(id) {
-    if (!confirm("Remove this user's access?")) return;
+    const ok = await confirmDialog({
+      title: "Remove Access",
+      message: "Remove this user's access to the panel?",
+      confirmText: "Remove User",
+      danger: true,
+    });
+    if (!ok) return;
     await api.deleteUser(id);
+    toast.success("User access removed.");
     await loadUsers();
   }
 

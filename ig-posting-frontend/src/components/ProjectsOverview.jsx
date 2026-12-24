@@ -11,8 +11,10 @@ import {
   FolderKanban,
 } from "lucide-react";
 import { api } from "../api";
+import { useToast } from "./ToastContext";
 
 export default function ProjectsOverview({ projects, currentUser, onSelectProject, onRefresh }) {
+  const { toast, confirmDialog } = useToast();
   const canCreate = currentUser?.role === "super_admin" || currentUser?.role === "admin";
   const canDelete = currentUser?.role === "super_admin";
 
@@ -61,8 +63,15 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
 
   async function handleDelete(e, id, projName) {
     e.stopPropagation();
-    if (!confirm(`Delete project "${projName}" and all its posts?`)) return;
+    const ok = await confirmDialog({
+      title: "Delete Project",
+      message: `Delete project "${projName}" and all its scheduled/generated posts? This cannot be undone.`,
+      confirmText: "Delete Project",
+      danger: true,
+    });
+    if (!ok) return;
     await api.deleteProject(id);
+    toast.success(`Project "${projName}" deleted.`);
     await onRefresh();
   }
 

@@ -12,6 +12,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { api } from "../api";
+import { useToast } from "./ToastContext";
 
 function ProjectAccessDropdown({ projects, allProjects, selectedIds, onChangeAll, onToggleProject }) {
   const [open, setOpen] = useState(false);
@@ -107,6 +108,7 @@ const ACTION_BADGE = {
 };
 
 export default function TeamSection({ mode, currentUser, projects, onUsersChanged }) {
+  const { toast, confirmDialog } = useToast();
   const [users, setUsers] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [email, setEmail] = useState("");
@@ -218,8 +220,15 @@ export default function TeamSection({ mode, currentUser, projects, onUsersChange
 
   async function handleDelete(e, id) {
     e.stopPropagation();
-    if (!confirm("Remove this user's access?")) return;
+    const ok = await confirmDialog({
+      title: "Remove Access",
+      message: "Remove this user's access to the panel?",
+      confirmText: "Remove User",
+      danger: true,
+    });
+    if (!ok) return;
     await api.deleteUser(id);
+    toast.success("User access removed.");
     if (selectedUser?.id === id) setSelectedUser(null);
     await loadUsers();
     onUsersChanged?.();

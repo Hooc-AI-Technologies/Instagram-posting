@@ -105,6 +105,10 @@ class RevealSecretIn(BaseModel):
     field: str  # openai_api_key | gemini_api_key | ig_password
 
 
+class RegenerateIn(BaseModel):
+    topic_prompt: Optional[str] = None
+
+
 class ProjectOut(BaseModel):
     id: int
     name: str

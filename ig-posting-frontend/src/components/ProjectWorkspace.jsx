@@ -24,11 +24,14 @@ import {
   Pause,
   Play,
   Square,
+  Maximize2,
 } from "lucide-react";
 import { api, apiUrl, mediaUrl } from "../api";
 import { signInWithGooglePopup } from "../firebase";
+import { useToast } from "./ToastContext";
 
 function ApprovalCard({ post, project, canApprove, onAction }) {
+  const { toast } = useToast();
   const options = post.generated_options || [];
   const slideCount = post.carousel_slides || 3;
   const isGroupedCarousel =
@@ -58,7 +61,11 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
   const [hashtags, setHashtags] = useState(post.hashtags || "");
   const [rejectReason, setRejectReason] = useState("");
   const [showRejectBox, setShowRejectBox] = useState(false);
+  const [showRegenBox, setShowRegenBox] = useState(false);
+  const [editedPrompt, setEditedPrompt] = useState(post.topic_prompt || "");
   const [busy, setBusy] = useState(false);
+  const [previewItem, setPreviewItem] = useState(null);
+  const isStory = post.post_type === "story";
 
   function toggleMedia(url) {
     if (post.post_type === "carousel") {
@@ -71,13 +78,13 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
   }
 
   async function handleApprove() {
-    if (selected.length === 0) return alert("Select at least one image/video first.");
+    if (selected.length === 0) return toast.error("Select at least one image or video first.");
     setBusy(true);
     try {
       await api.approvePost(post.id, {
         selected_media: selected,
-        caption,
-        hashtags,
+        caption: isStory ? "" : caption,
+        hashtags: isStory ? "" : hashtags,
       });
       await onAction();
     } finally {
@@ -111,7 +118,8 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
   async function handleRegenerate() {
     setBusy(true);
     try {
-      await api.regeneratePost(post.id);
+      await api.regeneratePost(post.id, editedPrompt);
+      setShowRegenBox(false);
       await onAction();
     } finally {
       setBusy(false);
@@ -188,6 +196,17 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
                           <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
                             #{optIdx + 1}
                           </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPreviewItem({ url, label: `Slide ${sIdx + 1} • Option #${optIdx + 1}` });
+                            }}
+                            title="Open full size"
+                            className="absolute bottom-1.5 right-1.5 p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white shadow transition"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
                           {isSelected && (
                             <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow">
                               <Check className="w-3.5 h-3.5" />
@@ -210,7 +229,9 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
               <div
                 key={url}
                 onClick={() => toggleMedia(url)}
-                className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition aspect-square bg-slate-100 ${
+                className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition ${
+                  isStory ? "aspect-[9/16]" : "aspect-square"
+                } bg-slate-100 ${
                   isSelected
                     ? "border-emerald-500 ring-2 ring-emerald-500/25"
                     : "border-slate-200 hover:border-slate-400"
@@ -224,6 +245,17 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
                 <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-[10px] font-semibold text-white">
                   #{idx + 1}
                 </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewItem({ url, label: `Option #${idx + 1}` });
+                  }}
+                  title="Open full size"
+                  className="absolute bottom-1.5 right-1.5 p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white shadow transition"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
                 {isSelected && (
                   <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow">
                     <Check className="w-3.5 h-3.5" />
@@ -236,48 +268,50 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="space-y-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Caption ({caption.length}/2200)
-            </label>
-            <textarea
-              rows={4}
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Hashtags</label>
-            <textarea
-              rows={2}
-              value={hashtags}
-              onChange={(e) => setHashtags(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex flex-col justify-between">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
-            <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center text-[10px] font-bold">
-              {(project.ig_username || project.name)[0]?.toUpperCase()}
+      {!isStory && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Caption ({caption.length}/2200)
+              </label>
+              <textarea
+                rows={4}
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+              />
             </div>
-            <span className="text-xs font-semibold text-slate-900">
-              @{project.ig_username || "client_account"}
-            </span>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Hashtags</label>
+              <textarea
+                rows={2}
+                value={hashtags}
+                onChange={(e) => setHashtags(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
           </div>
-          <div className="py-2 text-xs text-slate-700 whitespace-pre-wrap line-clamp-5">
-            <span className="font-semibold text-slate-900 mr-1.5">
-              {project.ig_username || "client_account"}
-            </span>
-            {caption || <span className="text-slate-400 italic">No caption yet...</span>}
-            {hashtags && <div className="text-indigo-600 mt-1">{hashtags}</div>}
+
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex flex-col justify-between">
+            <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
+              <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center text-[10px] font-bold">
+                {(project.ig_username || project.name)[0]?.toUpperCase()}
+              </div>
+              <span className="text-xs font-semibold text-slate-900">
+                @{project.ig_username || "client_account"}
+              </span>
+            </div>
+            <div className="py-2 text-xs text-slate-700 whitespace-pre-wrap line-clamp-5">
+              <span className="font-semibold text-slate-900 mr-1.5">
+                {project.ig_username || "client_account"}
+              </span>
+              {caption || <span className="text-slate-400 italic">No caption yet...</span>}
+              {hashtags && <div className="text-indigo-600 mt-1">{hashtags}</div>}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
         <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700">
@@ -302,7 +336,10 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
         )}
         {post.source_mode === "ai" && (
           <button
-            onClick={handleRegenerate}
+            onClick={() => {
+              setEditedPrompt(post.topic_prompt || "");
+              setShowRegenBox((v) => !v);
+            }}
             disabled={busy}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 disabled:opacity-50"
           >
@@ -333,6 +370,36 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
         )}
       </div>
 
+      {showRegenBox && (
+        <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+          <div className="text-xs font-semibold text-indigo-900">Edit Prompt &amp; Regenerate</div>
+          <textarea
+            rows={3}
+            value={editedPrompt}
+            onChange={(e) => setEditedPrompt(e.target.value)}
+            placeholder="Update visual prompt / brief before regenerating..."
+            className="w-full px-3 py-2 rounded-lg bg-white border border-indigo-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRegenBox(false)}
+              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleRegenerate}
+              disabled={busy || !editedPrompt.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Regenerate with Prompt
+            </button>
+          </div>
+        </div>
+      )}
+
       {showRejectBox && canApprove && (
         <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row gap-2">
           <input
@@ -350,11 +417,50 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
           </button>
         </div>
       )}
+
+      {previewItem && (
+        <div
+          onClick={() => setPreviewItem(null)}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-3xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+              <span className="text-xs font-semibold text-slate-800">
+                Post #{post.id} • {previewItem.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewItem(null)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-slate-950 flex items-center justify-center max-h-[80vh]">
+              {previewItem.url.endsWith(".mp4") ||
+              previewItem.url.endsWith(".mov") ||
+              previewItem.url.endsWith(".webm") ? (
+                <video src={mediaUrl(previewItem.url)} className="max-h-[80vh] w-auto" controls autoPlay />
+              ) : (
+                <img
+                  src={mediaUrl(previewItem.url)}
+                  alt={previewItem.label}
+                  className="max-h-[80vh] w-auto object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export default function ProjectWorkspace({ project, currentUser, onRefreshProjects }) {
+  const { toast, confirmDialog } = useToast();
   const canApprove = currentUser?.role === "super_admin" || currentUser?.role === "admin";
   const [tab, setTab] = useState("approval");
   const [posts, setPosts] = useState([]);
@@ -750,8 +856,15 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   {currentUser?.role === "super_admin" && (
                     <button
                       onClick={async () => {
-                        if (!confirm("Clear all rejected posts?")) return;
+                        const ok = await confirmDialog({
+                          title: "Clear Rejected Posts",
+                          message: "Are you sure you want to permanently remove all rejected posts?",
+                          confirmText: "Clear All",
+                          danger: true,
+                        });
+                        if (!ok) return;
                         await api.clearRejected(project.id);
+                        toast.success("All rejected posts cleared.");
                         await refreshAll();
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
@@ -856,20 +969,22 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  value={calCaption}
-                  onChange={(e) => setCalCaption(e.target.value)}
-                  placeholder="Caption (optional — leave blank for AI)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
-                />
-                <input
-                  value={calHashtags}
-                  onChange={(e) => setCalHashtags(e.target.value)}
-                  placeholder="Hashtags (optional — leave blank for AI)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
-                />
-              </div>
+              {calType !== "story" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    value={calCaption}
+                    onChange={(e) => setCalCaption(e.target.value)}
+                    placeholder="Caption (optional — leave blank for AI)"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  />
+                  <input
+                    value={calHashtags}
+                    onChange={(e) => setCalHashtags(e.target.value)}
+                    placeholder="Hashtags (optional — leave blank for AI)"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  />
+                </div>
+              )}
               <div className="flex justify-end">
                 <button
                   type="submit"
@@ -915,8 +1030,15 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                     {canApprove && (
                       <button
                         onClick={async () => {
-                          if (!confirm("Stop and remove all queued items?")) return;
+                          const ok = await confirmDialog({
+                            title: "Stop & Clear Queue",
+                            message: "Stop generation and remove all queued items from the calendar?",
+                            confirmText: "Stop & Clear",
+                            danger: true,
+                          });
+                          if (!ok) return;
                           await api.clearGeneration(project.id);
+                          toast.success("Generation queue cleared.");
                           await refreshAll();
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium"
@@ -1023,6 +1145,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   <option value="photo">Single Photo</option>
                   <option value="carousel">Carousel (2-10 files)</option>
                   <option value="reel">Reel (Video)</option>
+                  <option value="story">Story (9:16)</option>
                 </select>
               </div>
             </div>
@@ -1053,25 +1176,29 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
               </div>
             )}
 
-            <div>
-              <label className="block text-xs text-slate-600 mb-1">Caption</label>
-              <textarea
-                rows={4}
-                value={manCaption}
-                onChange={(e) => setManCaption(e.target.value)}
-                placeholder="Write your Instagram caption..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-600 mb-1">Hashtags</label>
-              <input
-                value={manHashtags}
-                onChange={(e) => setManHashtags(e.target.value)}
-                placeholder="#brand #reels #instagram"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700"
-              />
-            </div>
+            {manType !== "story" && (
+              <>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Caption</label>
+                  <textarea
+                    rows={4}
+                    value={manCaption}
+                    onChange={(e) => setManCaption(e.target.value)}
+                    placeholder="Write your Instagram caption..."
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Hashtags</label>
+                  <input
+                    value={manHashtags}
+                    onChange={(e) => setManHashtags(e.target.value)}
+                    placeholder="#brand #reels #instagram"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-indigo-700"
+                  />
+                </div>
+              </>
+            )}
             <div className="flex justify-end">
               <button
                 type="submit"
@@ -1116,8 +1243,15 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                       </button>
                       <button
                         onClick={async () => {
-                          if (!confirm("Delete this post?")) return;
+                          const ok = await confirmDialog({
+                            title: "Delete Post",
+                            message: `Delete Post #${selectedHistoryPost.id}? This cannot be undone.`,
+                            confirmText: "Delete Post",
+                            danger: true,
+                          });
+                          if (!ok) return;
                           await api.deletePost(selectedHistoryPost.id);
+                          toast.success(`Post #${selectedHistoryPost.id} deleted.`);
                           setSelectedHistoryPost(null);
                           await refreshAll();
                         }}
@@ -1155,23 +1289,27 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">Caption</label>
-                    <textarea
-                      rows={3}
-                      value={editHistCaption}
-                      onChange={(e) => setEditHistCaption(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">Hashtags</label>
-                    <input
-                      value={editHistHashtags}
-                      onChange={(e) => setEditHistHashtags(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-indigo-700"
-                    />
-                  </div>
+                  {selectedHistoryPost.post_type !== "story" && (
+                    <>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Caption</label>
+                        <textarea
+                          rows={3}
+                          value={editHistCaption}
+                          onChange={(e) => setEditHistCaption(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Hashtags</label>
+                        <input
+                          value={editHistHashtags}
+                          onChange={(e) => setEditHistHashtags(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-indigo-700"
+                        />
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-end">
                     <button
                       type="submit"
@@ -1215,9 +1353,13 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   </span>
                 </div>
 
-                {/* Media Viewer (Photo / Carousel / Reel) */}
+                {/* Media Viewer (Photo / Carousel / Reel / Story) */}
                 {selectedHistoryPost.selected_media?.length > 0 && (
-                  <div className="relative bg-slate-950 aspect-square flex items-center justify-center">
+                  <div
+                    className={`relative bg-slate-950 ${
+                      selectedHistoryPost.post_type === "story" ? "aspect-[9/16] max-h-[540px] mx-auto" : "aspect-square"
+                    } flex items-center justify-center`}
+                  >
                     {(() => {
                       const mediaList = selectedHistoryPost.selected_media;
                       const currentUrl = mediaList[Math.min(previewSlide, mediaList.length - 1)];
@@ -1270,16 +1412,20 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
 
                 {/* Full Caption & Hashtags */}
                 <div className="p-4 space-y-3 text-xs">
-                  <div className="text-slate-800 whitespace-pre-wrap leading-relaxed">
-                    <span className="font-bold text-slate-900 mr-1.5">
-                      @{project.ig_username || "client_account"}
-                    </span>
-                    {selectedHistoryPost.caption || <span className="text-slate-400 italic">No caption</span>}
-                  </div>
-                  {selectedHistoryPost.hashtags && (
-                    <div className="text-indigo-600 font-medium whitespace-pre-wrap">
-                      {selectedHistoryPost.hashtags}
-                    </div>
+                  {selectedHistoryPost.post_type !== "story" && (
+                    <>
+                      <div className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                        <span className="font-bold text-slate-900 mr-1.5">
+                          @{project.ig_username || "client_account"}
+                        </span>
+                        {selectedHistoryPost.caption || <span className="text-slate-400 italic">No caption</span>}
+                      </div>
+                      {selectedHistoryPost.hashtags && (
+                        <div className="text-indigo-600 font-medium whitespace-pre-wrap">
+                          {selectedHistoryPost.hashtags}
+                        </div>
+                      )}
+                    </>
                   )}
                   {selectedHistoryPost.error_message && (
                     <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
@@ -1377,8 +1523,15 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                       <button
                         onClick={async (e) => {
                           e.stopPropagation();
-                          if (!confirm("Delete this post?")) return;
+                          const ok = await confirmDialog({
+                            title: "Delete Post",
+                            message: `Delete Post #${p.id}? This cannot be undone.`,
+                            confirmText: "Delete Post",
+                            danger: true,
+                          });
+                          if (!ok) return;
                           await api.deletePost(p.id);
+                          toast.success(`Post #${p.id} deleted.`);
                           await refreshAll();
                         }}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"

@@ -230,7 +230,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  regeneratePost: (postId) => req(`/posts/${postId}/regenerate`, { method: "POST" }),
+  regeneratePost: (postId, topicPrompt) =>
+    req(`/posts/${postId}/regenerate`, {
+      method: "POST",
+      body: JSON.stringify({ topic_prompt: topicPrompt ?? null }),
+    }),
   retryPost: (postId) => req(`/posts/${postId}/retry`, { method: "POST" }),
   updatePost: (postId, body) =>
     req(`/posts/${postId}`, {

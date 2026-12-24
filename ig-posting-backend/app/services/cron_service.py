@@ -33,21 +33,26 @@ def run_generation_cron() -> dict:
         items = list(col.find({"status": "NEEDS_GENERATION"}).sort("scheduled_at", 1))
         for item in items:
             try:
-                caption = (item.get("caption") or "").strip()
-                hashtags = (item.get("hashtags") or "").strip()
-                if not caption or not hashtags:
-                    gen_cap, gen_tags = generate_caption_and_hashtags(
-                        project=project,
-                        provider=item.get("ai_provider", "gemini"),
-                        topic_prompt=item.get("topic_prompt", ""),
-                        brand_voice=project.get("brand_voice", ""),
-                        default_hashtags=project.get("default_hashtags", ""),
-                        post_type=item.get("post_type", "photo"),
-                    )
-                    if not caption:
-                        caption = gen_cap
-                    if not hashtags:
-                        hashtags = gen_tags
+                post_type = item.get("post_type", "photo")
+                if post_type == "story":
+                    caption = ""
+                    hashtags = ""
+                else:
+                    caption = (item.get("caption") or "").strip()
+                    hashtags = (item.get("hashtags") or "").strip()
+                    if not caption or not hashtags:
+                        gen_cap, gen_tags = generate_caption_and_hashtags(
+                            project=project,
+                            provider=item.get("ai_provider", "gemini"),
+                            topic_prompt=item.get("topic_prompt", ""),
+                            brand_voice=project.get("brand_voice", ""),
+                            default_hashtags=project.get("default_hashtags", ""),
+                            post_type=post_type,
+                        )
+                        if not caption:
+                            caption = gen_cap
+                        if not hashtags:
+                            hashtags = gen_tags
 
                 urls = generate_images_for_post(
                     project=project,

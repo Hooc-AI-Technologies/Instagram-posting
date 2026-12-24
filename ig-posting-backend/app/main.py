@@ -46,6 +46,7 @@ from app.schemas import (
     GoogleLoginIn,
     NotificationOut,
     PostApproveIn,
+    RegenerateIn,
     PostOut,
     PostRejectIn,
     PostUpdateIn,
@@ -1490,8 +1491,10 @@ async def import_calendar_sheet(
         ai_provider = "openai" if "openai" in raw_prov or "gpt" in raw_prov or "dall" in raw_prov else "gemini"
 
         topic = _pick(row, ["topic_prompt", "prompt", "visual_prompt", "topic", "brief", "idea", "content", "description", "title"], ("visual", "slide", "prompt", "topic", "idea", "brief"))
-        caption = _pick(row, ["caption", "post_caption", "copy", "text"], ("caption",))
-        hashtags = _pick(row, ["hashtags", "tags", "hash_tags"], ("hashtag",))
+        raw_caption = _pick(row, ["caption", "post_caption", "copy", "text"], ("caption",))
+        raw_hashtags = _pick(row, ["hashtags", "tags", "hash_tags"], ("hashtag",))
+        caption = "" if post_type == "story" else raw_caption
+        hashtags = "" if post_type == "story" else raw_hashtags
 
         doc = {
             "id": next_seq("post_items"),
@@ -1499,7 +1502,7 @@ async def import_calendar_sheet(
             "scheduled_at": sched,
             "post_type": post_type,
             "source_mode": "ai",
-            "topic_prompt": topic or caption or "Social media post",
+            "topic_prompt": topic or raw_caption or "Social media post",
             "ai_provider": ai_provider,
             "caption": caption,
             "hashtags": hashtags,
@@ -1774,10 +1777,11 @@ def approve_post(
     if not payload.selected_media:
         raise HTTPException(status_code=400, detail="Select at least one image or video to approve.")
 
+    is_story = item.get("post_type") == "story"
     updates = {
         "selected_media": payload.selected_media,
-        "caption": payload.caption.strip(),
-        "hashtags": payload.hashtags.strip(),
+        "caption": "" if is_story else payload.caption.strip(),
+        "hashtags": "" if is_story else payload.hashtags.strip(),
         "status": "APPROVED",
         "error_message": "",
         "rejection_reason": "",
@@ -1889,28 +1893,32 @@ def resubmit_rejected_post(
 
 @app.post("/api/posts/{post_id}/regenerate", response_model=PostOut)
 def mark_for_regenerate(
-    post_id: int, user: dict = Depends(get_current_user), db: Database = Depends(get_db)
+    post_id: int,
+    payload: Optional[RegenerateIn] = None,
+    user: dict = Depends(get_current_user),
+    db: Database = Depends(get_db),
 ):
     _, col, item = find_post_across_projects(post_id)
     if not item:
         raise HTTPException(status_code=404, detail="Post not found")
     ensure_project_access(user, item["project_id"])
-    col.update_one(
-        {"id": post_id},
-        {
-            "$set": {
-                "status": "NEEDS_GENERATION",
-                "generated_options": [],
-                "selected_media": [],
-                "rejection_reason": "",
-                "updated_at": datetime.now(timezone.utc),
-            }
-        },
-    )
+    updates = {
+        "status": "NEEDS_GENERATION",
+        "generated_options": [],
+        "selected_media": [],
+        "rejection_reason": "",
+        "updated_at": datetime.now(timezone.utc),
+    }
+    if payload and payload.topic_prompt and payload.topic_prompt.strip():
+        new_prompt = payload.topic_prompt.strip()
+        updates["topic_prompt"] = new_prompt
+        if item.get("post_type") == "carousel":
+            updates["carousel_slides"] = extract_carousel_slides(new_prompt)[0]
+    col.update_one({"id": post_id}, {"$set": updates})
     log_activity(
         user,
-        "REJECT_POST",
-        f"Rejected {item.get('post_type', 'post')} #{post_id}: {reason}",
+        "REGENERATE_POST",
+        f"Regenerated {item.get('post_type', 'post')} #{post_id}",
         project_id=item["project_id"],
         post_id=post_id,
     )
