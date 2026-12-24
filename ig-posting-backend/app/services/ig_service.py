@@ -6,6 +6,7 @@ from instagrapi import Client
 from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
 from app.config import MEDIA_DIR, SESSIONS_DIR
 from app.crypto import decrypt_text
+from app.services.s3_service import download_s3_url_bytes
 
 
 def _session_file(project_id: int) -> Path:
@@ -13,6 +14,18 @@ def _session_file(project_id: int) -> Path:
 
 
 def _resolve_media_path(media_url: str) -> Path:
+    if media_url.startswith("http://") or media_url.startswith("https://"):
+        cache_dir = MEDIA_DIR / "s3_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fname = media_url.split("?")[0].rstrip("/").split("/")[-1] or "media.jpg"
+        cache_path = cache_dir / fname
+        if not cache_path.exists():
+            raw = download_s3_url_bytes(media_url)
+            if raw is None:
+                raw = httpx.get(media_url, timeout=60.0).content
+            cache_path.write_bytes(raw)
+        return cache_path
+
     # media_url looks like /media/project_1/generated/abc.jpg
     rel = media_url.lstrip("/")
     if rel.startswith("media/"):

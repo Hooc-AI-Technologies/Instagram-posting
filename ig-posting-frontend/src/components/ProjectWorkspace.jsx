@@ -30,7 +30,29 @@ import { api, apiUrl, mediaUrl } from "../api";
 import { signInWithGooglePopup } from "../firebase";
 import { useToast } from "./ToastContext";
 
-function ApprovalCard({ post, project, canApprove, onAction }) {
+function IgAvatar({ src, name, sizeClass = "w-8 h-8 text-xs" }) {
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={name || "IG"}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`${sizeClass} rounded-full object-cover border border-slate-200 shrink-0`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${sizeClass} rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center font-bold shrink-0`}
+    >
+      {(name || "A")[0]?.toUpperCase()}
+    </div>
+  );
+}
+
+function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
   const { toast } = useToast();
   const options = post.generated_options || [];
   const slideCount = post.carousel_slides || 3;
@@ -296,9 +318,7 @@ function ApprovalCard({ post, project, canApprove, onAction }) {
 
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex flex-col justify-between">
             <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
-              <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center text-[10px] font-bold">
-                {(project.ig_username || project.name)[0]?.toUpperCase()}
-              </div>
+              <IgAvatar src={igProfilePic} name={project.ig_username || project.name} sizeClass="w-6 h-6 text-[10px]" />
               <span className="text-xs font-semibold text-slate-900">
                 @{project.ig_username || "client_account"}
               </span>
@@ -529,6 +549,14 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
       setPosts(list);
       setBrandRequests(bReqs);
       setProfileRequests(pReqs);
+      if (project.ig_status === "connected" && !igProfile) {
+        api.getIgProfile(project.id).then((prof) => {
+          setIgProfile(prof);
+          setProfFullName(prof.profile?.full_name || "");
+          setProfBio(prof.profile?.biography || "");
+          setProfUrl(prof.profile?.external_url || "");
+        }).catch(() => {});
+      }
     } finally {
       setLoading(false);
     }
@@ -890,6 +918,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   key={post.id}
                   post={post}
                   project={project}
+                  igProfilePic={igProfile?.profile?.profile_pic_url || ""}
                   canApprove={canApprove}
                   onAction={refreshAll}
                 />
@@ -1382,9 +1411,11 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                 {/* Instagram Post Header */}
                 <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-rose-500 text-white flex items-center justify-center text-xs font-bold">
-                      {(project.ig_username || project.name)[0]?.toUpperCase()}
-                    </div>
+                    <IgAvatar
+                      src={igProfile?.profile?.profile_pic_url || ""}
+                      name={project.ig_username || project.name}
+                      sizeClass="w-8 h-8 text-xs"
+                    />
                     <div>
                       <div className="text-xs font-bold text-slate-900">
                         @{project.ig_username || "client_account"}

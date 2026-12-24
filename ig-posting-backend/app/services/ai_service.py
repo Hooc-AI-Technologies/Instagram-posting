@@ -10,6 +10,7 @@ import httpx
 from PIL import Image, ImageOps
 from app.config import MEDIA_DIR
 from app.services.config_service import get_project_ai_key
+from app.services.s3_service import upload_bytes_to_s3
 
 
 def _project_media_dir(project_id: int) -> Path:
@@ -37,8 +38,14 @@ def _save_image_bytes(
         img = img.crop((0, 0, crop_w, crop_h)).resize((w, h), Image.Resampling.LANCZOS)
     if story_9_16:
         img = ImageOps.fit(img, (1080, 1920), method=Image.Resampling.LANCZOS)
-    img.save(out_path, format="JPEG", quality=92)
-    return f"/media/project_{project_id}/generated/{filename}"
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    jpeg_bytes = buf.getvalue()
+    out_path.write_bytes(jpeg_bytes)
+    s3_url = upload_bytes_to_s3(
+        jpeg_bytes, f"project_{project_id}/generated/{filename}", "image/jpeg"
+    )
+    return s3_url or f"/media/project_{project_id}/generated/{filename}"
 
 
 def build_brand_gist(
