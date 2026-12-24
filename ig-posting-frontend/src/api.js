@@ -202,6 +202,16 @@ export const api = {
       body: fd,
     });
   },
+  uploadBrandMockups: (id, files) => {
+    const fd = new FormData();
+    for (const f of files) fd.append("files", f);
+    return req(`/projects/${id}/brand/mockups`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+  clearBrandMockups: (id) =>
+    req(`/projects/${id}/brand/mockups`, { method: "DELETE" }),
   pausePost: (postId) => req(`/posts/${postId}/pause`, { method: "POST" }),
   resumePost: (postId) => req(`/posts/${postId}/resume`, { method: "POST" }),
 

@@ -125,6 +125,7 @@ class ProjectOut(BaseModel):
     brand_website: str = ""
     brand_colors: str = ""
     brand_logo_url: str = ""
+    brand_mockup_urls: List[str] = []
     brand_gist: str = ""
     ig_username: str
     ig_has_password: bool

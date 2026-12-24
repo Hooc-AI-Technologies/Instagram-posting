@@ -328,11 +328,24 @@ def generate_images_for_post(
     brand_colors = (project.get("brand_colors") or "").strip()
     logo_bytes = _load_brand_logo_bytes(project.get("brand_logo_url", ""))
     clean_topic = _clean_prompt_text(topic_prompt)
+    wants_mockup = any(
+        kw in clean_topic.lower()
+        for kw in ("mockup", "phone", "mobile", "screen", "ui ", "website", "browser", "app")
+    )
+    mockup_bytes_list = (
+        [b for u in (project.get("brand_mockup_urls") or [])[:2] if (b := _load_brand_logo_bytes(u))]
+        if wants_mockup
+        else []
+    )
     gist_parts = []
     if brand_gist:
         gist_parts.append(f"Brand context: {brand_gist}.")
     if brand_colors and "#" not in clean_topic and brand_colors not in brand_gist:
         gist_parts.append(f"Color palette: {brand_colors}.")
+    if mockup_bytes_list:
+        gist_parts.append(
+            "Use the attached real website/app screenshot faithfully inside the phone or web mockup frame — do NOT invent fake unrelated website UI."
+        )
     if logo_bytes:
         gist_parts.append(
             "Leave a clean, empty, uncluttered space in the top-left corner (no logo, no icon, no text there) so the exact brand logo can be overlaid cleanly."
@@ -377,6 +390,21 @@ def generate_images_for_post(
                 for img_model in ["gpt-image-2", "gpt-image-1", "dall-e-3"]:
                     try:
                         target_size = "1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size
+                        if mockup_bytes_list and img_model.startswith("gpt-image"):
+                            try:
+                                mock_file = BytesIO(mockup_bytes_list[0])
+                                mock_file.name = "website_mockup.png"
+                                resp = client.images.edit(
+                                    model=img_model,
+                                    image=mock_file,
+                                    prompt=variant_prompt,
+                                    n=1,
+                                    size=target_size,
+                                    quality="high",
+                                )
+                                break
+                            except Exception:
+                                pass
                         kwargs = {
                             "model": img_model,
                             "prompt": variant_prompt,
@@ -434,12 +462,14 @@ def generate_images_for_post(
     from google.genai import types
 
     client = genai.Client(api_key=api_key)
+    mockup_pils = [Image.open(BytesIO(b)) for b in mockup_bytes_list]
     try:
         for idx, variant_prompt in enumerate(prompts_to_gen):
             prompt_str = f"{variant_prompt} (aspect ratio {aspect})"
+            contents = [*mockup_pils, prompt_str] if mockup_pils else prompt_str
             resp = client.models.generate_content(
                 model="gemini-2.5-flash-image",
-                contents=prompt_str,
+                contents=contents,
                 config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
             )
             raw = next(

@@ -143,6 +143,7 @@ def _to_project_out(db: Database, p: dict) -> ProjectOut:
         brand_website=p.get("brand_website", ""),
         brand_colors=p.get("brand_colors", ""),
         brand_logo_url=p.get("brand_logo_url", ""),
+        brand_mockup_urls=p.get("brand_mockup_urls", []),
         brand_gist=p.get("brand_gist", ""),
         ig_username=p.get("ig_username", ""),
         ig_has_password=bool(p.get("ig_password_enc")),
@@ -621,6 +622,53 @@ async def upload_brand_logo(
         },
     )
     log_activity(user, "UPLOAD_BRAND_LOGO", f"Uploaded brand logo & extracted palette ({final_colors}) for project #{project_id}", project_id=project_id)
+    return _to_project_out(db, db.projects.find_one({"id": project_id}))
+
+
+@app.post("/api/projects/{project_id}/brand/mockups", response_model=ProjectOut)
+async def upload_brand_mockups(
+    project_id: int,
+    files: List[UploadFile] = File(...),
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
+    db: Database = Depends(get_db),
+):
+    p = db.projects.find_one({"id": project_id})
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+    brand_dir = MEDIA_DIR / f"project_{project_id}" / "brand"
+    brand_dir.mkdir(parents=True, exist_ok=True)
+    existing = list(p.get("brand_mockup_urls", []))
+    for f in files:
+        raw = await f.read()
+        if not raw:
+            continue
+        ext = Path(f.filename or "mockup.png").suffix or ".png"
+        fname = f"mockup_{uuid.uuid4().hex[:8]}{ext}"
+        (brand_dir / fname).write_bytes(raw)
+        s3_url = upload_bytes_to_s3(
+            raw, f"project_{project_id}/brand/{fname}", f.content_type or "image/png"
+        )
+        existing.append(s3_url or f"/media/project_{project_id}/brand/{fname}")
+    db.projects.update_one(
+        {"id": project_id},
+        {"$set": {"brand_mockup_urls": existing, "updated_at": datetime.now(timezone.utc)}},
+    )
+    log_activity(user, "UPLOAD_BRAND_MOCKUPS", f"Uploaded {len(files)} website mockup screenshot(s) for project #{project_id}", project_id=project_id)
+    return _to_project_out(db, db.projects.find_one({"id": project_id}))
+
+
+@app.delete("/api/projects/{project_id}/brand/mockups", response_model=ProjectOut)
+def clear_brand_mockups(
+    project_id: int,
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
+    db: Database = Depends(get_db),
+):
+    if not db.projects.find_one({"id": project_id}):
+        raise HTTPException(status_code=404, detail="Project not found")
+    db.projects.update_one(
+        {"id": project_id},
+        {"$set": {"brand_mockup_urls": [], "updated_at": datetime.now(timezone.utc)}},
+    )
     return _to_project_out(db, db.projects.find_one({"id": project_id}))
 
 
