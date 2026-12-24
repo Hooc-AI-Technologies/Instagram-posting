@@ -10,7 +10,7 @@ import httpx
 from PIL import Image, ImageOps
 from app.config import MEDIA_DIR
 from app.services.config_service import get_project_ai_key
-from app.services.s3_service import upload_bytes_to_s3
+from app.services.s3_service import download_s3_url_bytes, upload_bytes_to_s3
 
 
 def _project_media_dir(project_id: int) -> Path:
@@ -48,15 +48,90 @@ def _save_image_bytes(
     return s3_url or f"/media/project_{project_id}/generated/{filename}"
 
 
+def extract_logo_colors(raw_bytes: bytes, max_colors: int = 5) -> str:
+    """Extract dominant hex brand colors from an uploaded logo image."""
+    try:
+        img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
+        img.thumbnail((160, 160))
+        # Flatten transparent pixels onto white, or filter alpha > 128
+        opaque = [
+            (r, g, b)
+            for (r, g, b, a) in img.getdata()
+            if a >= 128
+        ]
+        if not opaque:
+            return ""
+        sample = Image.new("RGB", (len(opaque), 1))
+        sample.putdata(opaque)
+        quant = sample.quantize(colors=12, method=Image.Quantize.MEDIANCUT)
+        palette = quant.getpalette() or []
+        counts = sorted(quant.getcolors() or [], reverse=True)
+        hexes: List[str] = []
+        for _, idx in counts:
+            r, g, b = palette[idx * 3 : idx * 3 + 3]
+            # Skip near-white background noise if we already have or can find richer tones
+            if (r > 245 and g > 245 and b > 245):
+                continue
+            hx = f"#{r:02X}{g:02X}{b:02X}"
+            if hx not in hexes:
+                hexes.append(hx)
+            if len(hexes) >= max_colors:
+                break
+        return ", ".join(hexes)
+    except Exception:
+        return ""
+
+
+def _load_brand_logo_bytes(logo_url: str) -> bytes | None:
+    if not logo_url:
+        return None
+    try:
+        if logo_url.startswith("http://") or logo_url.startswith("https://"):
+            raw = download_s3_url_bytes(logo_url)
+            if raw:
+                return raw
+            return httpx.get(logo_url, timeout=20.0).content
+        rel = logo_url.split("?")[0].lstrip("/")
+        if rel.startswith("media/"):
+            rel = rel[len("media/"):]
+        path = MEDIA_DIR / rel
+        if path.exists():
+            return path.read_bytes()
+    except Exception:
+        return None
+    return None
+
+
+def _clean_prompt_text(text: str) -> str:
+    cleaned = re.sub(
+        r"\b(?:from\s+)?image_[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)\b",
+        "the provided brand logo",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def build_brand_gist(
     project: dict,
     what_we_do: str,
     identity: str,
     website: str,
     brand_voice: str,
+    brand_colors: str = "",
 ) -> str:
     """Create a compact, cached 1-2 sentence prompt gist for every AI image/caption call."""
-    parts = [p.strip() for p in [what_we_do, identity, f"Website: {website}" if website.strip() else "", brand_voice] if p and p.strip()]
+    parts = [
+        p.strip()
+        for p in [
+            what_we_do,
+            identity,
+            f"Brand colors: {brand_colors}" if brand_colors.strip() else "",
+            f"Website: {website}" if website.strip() else "",
+            brand_voice,
+        ]
+        if p and p.strip()
+    ]
     if not parts:
         return ""
     raw_info = "\n".join(parts)
@@ -207,23 +282,35 @@ def generate_images_for_post(
 ) -> List[str]:
     aspect = "9:16" if post_type in ("reel", "story") else "1:1"
     brand_gist = (project.get("brand_gist") or "").strip()
-    gist_prefix = f"Brand context: {brand_gist}. " if brand_gist else ""
+    brand_colors = (project.get("brand_colors") or "").strip()
+    logo_bytes = _load_brand_logo_bytes(project.get("brand_logo_url", ""))
+    gist_parts = []
+    if brand_gist:
+        gist_parts.append(f"Brand context: {brand_gist}.")
+    if brand_colors and brand_colors not in brand_gist:
+        gist_parts.append(f"Use brand color palette: {brand_colors}.")
+    if logo_bytes:
+        gist_parts.append("Place the provided brand logo cleanly in the top-left corner.")
+    gist_prefix = (" ".join(gist_parts) + " ") if gist_parts else ""
+    quality_tail = "High-end commercial graphic design, crisp typography, clean layout, no distorted SVGs, no cheesy clip-art, no watermarks."
+    clean_topic = _clean_prompt_text(topic_prompt)
+
     if post_type == "carousel":
-        slide_count, slide_prompts = extract_carousel_slides(topic_prompt)
+        slide_count, slide_prompts = extract_carousel_slides(clean_topic)
         prompts_to_gen = []
         for i, sp in enumerate(slide_prompts):
             for v in range(count):
                 prompts_to_gen.append(
-                    f"{gist_prefix}IG carousel slide {i + 1}/{slide_count} (var #{start_index + v + 1}): {sp}. Clean, no watermarks."
+                    f"{gist_prefix}IG carousel slide {i + 1}/{slide_count} (var #{start_index + v + 1}): {sp}. {quality_tail}"
                 )
     elif post_type == "story":
         prompts_to_gen = [
-            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {topic_prompt}. Edge-to-edge 9:16 portrait layout, no square borders, no watermarks."
+            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {clean_topic}. Edge-to-edge 9:16 portrait layout, no square borders. {quality_tail}"
             for idx in range(count)
         ]
     else:
         prompts_to_gen = [
-            f"{gist_prefix}IG {post_type} visual (var #{start_index + idx + 1}): {topic_prompt}. Clean, no watermarks."
+            f"{gist_prefix}IG {post_type} visual (var #{start_index + idx + 1}): {clean_topic}. {quality_tail}"
             for idx in range(count)
         ]
 
@@ -244,11 +331,25 @@ def generate_images_for_post(
                 last_err = None
                 for img_model in ["gpt-image-2", "gpt-image-1", "dall-e-3"]:
                     try:
+                        target_size = "1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size
+                        if logo_bytes and img_model.startswith("gpt-image"):
+                            try:
+                                resp = client.images.edit(
+                                    model=img_model,
+                                    image=("brand_logo.png", logo_bytes, "image/png"),
+                                    prompt=variant_prompt,
+                                    n=1,
+                                    size=target_size,
+                                    quality="high",
+                                )
+                                break
+                            except Exception:
+                                pass
                         kwargs = {
                             "model": img_model,
                             "prompt": variant_prompt,
                             "n": 1,
-                            "size": "1024x1792" if (img_model == "dall-e-3" and post_type in ("reel", "story")) else size,
+                            "size": target_size,
                         }
                         if img_model.startswith("gpt-image"):
                             kwargs["quality"] = "high"
@@ -298,11 +399,14 @@ def generate_images_for_post(
     from google.genai import types
 
     client = genai.Client(api_key=api_key)
+    logo_pil = Image.open(BytesIO(logo_bytes)) if logo_bytes else None
     try:
         for idx, variant_prompt in enumerate(prompts_to_gen):
+            prompt_str = f"{variant_prompt} (aspect ratio {aspect})"
+            contents = [logo_pil, prompt_str] if logo_pil is not None else prompt_str
             resp = client.models.generate_content(
                 model="gemini-2.5-flash-image",
-                contents=f"{variant_prompt} (aspect ratio {aspect})",
+                contents=contents,
                 config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
             )
             raw = next(

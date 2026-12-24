@@ -535,6 +535,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   const [brandWhatWeDo, setBrandWhatWeDo] = useState(project.brand_what_we_do || "");
   const [brandIdentity, setBrandIdentity] = useState(project.brand_identity || "");
   const [brandWebsite, setBrandWebsite] = useState(project.brand_website || "");
+  const [brandColors, setBrandColors] = useState(project.brand_colors || "");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [savingBrand, setSavingBrand] = useState(false);
   const [brandRequests, setBrandRequests] = useState([]);
   const [geminiKey, setGeminiKey] = useState("");
@@ -574,6 +576,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     setBrandWhatWeDo(project.brand_what_we_do || "");
     setBrandIdentity(project.brand_identity || "");
     setBrandWebsite(project.brand_website || "");
+    setBrandColors(project.brand_colors || "");
     setGeminiKey("");
     setOpenaiKey("");
     setRevealed({});
@@ -689,6 +692,24 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     }
   }
 
+  async function handleUploadBrandLogo(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    setError("");
+    try {
+      const updated = await api.uploadBrandLogo(project.id, file);
+      setBrandColors(updated.brand_colors || "");
+      toast.success("Brand logo uploaded & visual colors extracted.");
+      await refreshAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
+    }
+  }
+
   async function handleSaveBrand(e) {
     e.preventDefault();
     setSavingBrand(true);
@@ -699,6 +720,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
         brand_what_we_do: brandWhatWeDo,
         brand_identity: brandIdentity,
         brand_website: brandWebsite,
+        brand_colors: brandColors,
       };
       if (canApprove) {
         await api.updateProject(project.id, payload);
@@ -1943,6 +1965,73 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                     ? "A compact gist is cached once and prepended to every AI image & caption prompt so outputs stay on-brand."
                     : "Submit changes below — an Admin or Super Admin will review and approve them."}
                 </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  {project.brand_logo_url ? (
+                    <img
+                      src={mediaUrl(project.brand_logo_url)}
+                      alt="Brand Logo"
+                      className="w-14 h-14 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-white border border-dashed border-slate-300 flex items-center justify-center text-[11px] text-slate-400 shrink-0">
+                      No Logo
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <div className="text-xs font-semibold text-slate-800">Brand Logo &amp; Auto Color Palette</div>
+                    {brandColors ? (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {brandColors
+                          .split(",")
+                          .map((c) => c.trim())
+                          .filter(Boolean)
+                          .map((hex) => (
+                            <span
+                              key={hex}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-mono text-slate-700"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-slate-300"
+                                style={{ backgroundColor: hex }}
+                              />
+                              {hex}
+                            </span>
+                          ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500">
+                        Upload a logo to extract visual colors and embed it into generated posts.
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {canApprove && (
+                  <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 shrink-0">
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingLogo ? "Uploading..." : project.brand_logo_url ? "Change Brand Logo" : "Upload Brand Logo"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingLogo}
+                      onChange={handleUploadBrandLogo}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Brand Colors (Hex)
+                </label>
+                <input
+                  value={brandColors}
+                  onChange={(e) => setBrandColors(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                />
               </div>
 
               <div>

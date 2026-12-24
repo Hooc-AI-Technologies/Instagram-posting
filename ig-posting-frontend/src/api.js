@@ -194,6 +194,14 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason }),
     }),
+  uploadBrandLogo: (id, file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req(`/projects/${id}/brand/logo`, {
+      method: "POST",
+      body: fd,
+    });
+  },
   pausePost: (postId) => req(`/posts/${postId}/pause`, { method: "POST" }),
   resumePost: (postId) => req(`/posts/${postId}/resume`, { method: "POST" }),
 

@@ -90,6 +90,7 @@ class ProjectUpdate(BaseModel):
     brand_what_we_do: Optional[str] = None
     brand_identity: Optional[str] = None
     brand_website: Optional[str] = None
+    brand_colors: Optional[str] = None
 
 
 class IGCredentialsIn(BaseModel):
@@ -122,6 +123,8 @@ class ProjectOut(BaseModel):
     brand_what_we_do: str = ""
     brand_identity: str = ""
     brand_website: str = ""
+    brand_colors: str = ""
+    brand_logo_url: str = ""
     brand_gist: str = ""
     ig_username: str
     ig_has_password: bool

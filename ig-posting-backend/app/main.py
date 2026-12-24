@@ -62,9 +62,11 @@ from app.schemas import (
 from app.services.ai_service import (
     build_brand_gist,
     extract_carousel_slides,
+    extract_logo_colors,
     generate_caption_and_hashtags,
     generate_images_for_post,
 )
+from app.services.s3_service import upload_bytes_to_s3
 from app.services.config_service import get_project_ai_key, get_secret_config, set_secret_config
 from app.services.cron_service import (
     run_generation_cron,
@@ -139,6 +141,8 @@ def _to_project_out(db: Database, p: dict) -> ProjectOut:
         brand_what_we_do=p.get("brand_what_we_do", ""),
         brand_identity=p.get("brand_identity", ""),
         brand_website=p.get("brand_website", ""),
+        brand_colors=p.get("brand_colors", ""),
+        brand_logo_url=p.get("brand_logo_url", ""),
         brand_gist=p.get("brand_gist", ""),
         ig_username=p.get("ig_username", ""),
         ig_has_password=bool(p.get("ig_password_enc")),
@@ -544,6 +548,8 @@ def update_project(
         updates["brand_identity"] = payload.brand_identity.strip()
     if payload.brand_website is not None:
         updates["brand_website"] = payload.brand_website.strip()
+    if payload.brand_colors is not None:
+        updates["brand_colors"] = payload.brand_colors.strip()
 
     if any(
         k is not None
@@ -552,6 +558,7 @@ def update_project(
             payload.brand_identity,
             payload.brand_website,
             payload.brand_voice,
+            payload.brand_colors,
         )
     ):
         updates["brand_gist"] = build_brand_gist(
@@ -560,10 +567,60 @@ def update_project(
             updates.get("brand_identity", p.get("brand_identity", "")),
             updates.get("brand_website", p.get("brand_website", "")),
             updates.get("brand_voice", p.get("brand_voice", "")),
+            updates.get("brand_colors", p.get("brand_colors", "")),
         )
 
     db.projects.update_one({"id": project_id}, {"$set": updates})
     log_activity(user, "UPDATE_BRAND", f"Updated brand identity & cached gist for project #{project_id}", project_id=project_id)
+    return _to_project_out(db, db.projects.find_one({"id": project_id}))
+
+
+@app.post("/api/projects/{project_id}/brand/logo", response_model=ProjectOut)
+async def upload_brand_logo(
+    project_id: int,
+    file: UploadFile = File(...),
+    user: dict = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_ADMIN)),
+    db: Database = Depends(get_db),
+):
+    p = db.projects.find_one({"id": project_id})
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty logo file")
+
+    ext = Path(file.filename or "logo.png").suffix or ".png"
+    fname = f"brand_logo_{uuid.uuid4().hex[:8]}{ext}"
+    brand_dir = MEDIA_DIR / f"project_{project_id}" / "brand"
+    brand_dir.mkdir(parents=True, exist_ok=True)
+    (brand_dir / fname).write_bytes(raw)
+
+    s3_url = upload_bytes_to_s3(
+        raw, f"project_{project_id}/brand/{fname}", file.content_type or "image/png"
+    )
+    logo_url = s3_url or f"/media/project_{project_id}/brand/{fname}"
+    extracted_colors = extract_logo_colors(raw)
+    final_colors = extracted_colors or p.get("brand_colors", "")
+    gist = build_brand_gist(
+        p,
+        p.get("brand_what_we_do", ""),
+        p.get("brand_identity", ""),
+        p.get("brand_website", ""),
+        p.get("brand_voice", ""),
+        final_colors,
+    )
+    db.projects.update_one(
+        {"id": project_id},
+        {
+            "$set": {
+                "brand_logo_url": logo_url,
+                "brand_colors": final_colors,
+                "brand_gist": gist,
+                "updated_at": datetime.now(timezone.utc),
+            }
+        },
+    )
+    log_activity(user, "UPLOAD_BRAND_LOGO", f"Uploaded brand logo & extracted palette ({final_colors}) for project #{project_id}", project_id=project_id)
     return _to_project_out(db, db.projects.find_one({"id": project_id}))
 
 
