@@ -78,17 +78,21 @@ def run_generation_cron() -> dict:
                         count=2,
                         usage_out=usage_out,
                     )
+                    set_fields = {
+                        "caption": caption,
+                        "hashtags": hashtags,
+                        "generated_options": urls,
+                        "status": "PENDING_APPROVAL",
+                        "error_message": "",
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                    if post_type == "carousel":
+                        from app.services.ai_service import extract_carousel_slides
+                        set_fields["carousel_slides"] = extract_carousel_slides(item.get("topic_prompt", ""))[0]
                     col.update_one(
                         {"id": item["id"]},
                         {
-                            "$set": {
-                                "caption": caption,
-                                "hashtags": hashtags,
-                                "generated_options": urls,
-                                "status": "PENDING_APPROVAL",
-                                "error_message": "",
-                                "updated_at": datetime.now(timezone.utc),
-                            },
+                            "$set": set_fields,
                             "$inc": {
                                 "ai_api_calls": usage_out["calls"],
                                 "ai_cost_usd": usage_out["cost_usd"],
