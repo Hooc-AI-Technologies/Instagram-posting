@@ -38,7 +38,10 @@ def _save_image_bytes(
         crop_h = int(h * 0.94)
         img = img.crop((0, 0, crop_w, crop_h)).resize((w, h), Image.Resampling.LANCZOS)
     if story_9_16:
-        img = ImageOps.fit(img, (1080, 1920), method=Image.Resampling.LANCZOS)
+        # Scale to fit 1080x1920 without cropping left/right sides, padding top/bottom with edge color
+        w, h = img.size
+        edge_px = img.getpixel((0, 0))
+        img = ImageOps.pad(img, (1080, 1920), method=Image.Resampling.LANCZOS, color=edge_px)
     if logo_bytes:
         try:
             logo = Image.open(BytesIO(logo_bytes)).convert("RGBA")
@@ -433,7 +436,7 @@ def generate_images_for_post(
                 )
     elif post_type == "story":
         prompts_to_gen = [
-            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {clean_topic}. Edge-to-edge 9:16 portrait layout, no square borders. {quality_tail}"
+            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {clean_topic}. Keep generous 12% safe margins on left and right edges so no text or icons are cut off; no square borders. {quality_tail}"
             for idx in range(count)
         ]
     else:
