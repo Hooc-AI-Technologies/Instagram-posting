@@ -96,7 +96,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="InstaFlow Multi-Project Auto Poster", lifespan=lifespan)
 
-raw_cors = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+raw_cors = [o.strip().rstrip("/") for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 if not raw_cors or "*" in raw_cors:
     app.add_middleware(
         CORSMiddleware,
@@ -107,6 +107,14 @@ if not raw_cors or "*" in raw_cors:
         allow_headers=["*"],
     )
 else:
+    for default_origin in (
+        "https://marketing.hoocaitechnologies.com",
+        "https://igfrontend.hoocaitechnologies.com",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ):
+        if default_origin not in raw_cors:
+            raw_cors.append(default_origin)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=raw_cors,
