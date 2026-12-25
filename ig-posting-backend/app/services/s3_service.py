@@ -59,3 +59,16 @@ def download_s3_url_bytes(url: str) -> Optional[bytes]:
         return resp["Body"].read()
     except Exception:
         return None
+
+
+def download_s3_rel_bytes(rel_path: str) -> Optional[bytes]:
+    if not s3_enabled():
+        return None
+    prefix = (settings.S3_PREFIX or "igposting").strip("/")
+    clean_rel = rel_path.lstrip("/")
+    key = f"{prefix}/{clean_rel}" if prefix else clean_rel
+    try:
+        resp = _s3_client().get_object(Bucket=settings.S3_BUCKET_NAME, Key=key)
+        return resp["Body"].read()
+    except Exception:
+        return None

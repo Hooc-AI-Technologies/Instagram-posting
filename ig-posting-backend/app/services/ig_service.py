@@ -4,9 +4,9 @@ from typing import List, Optional, Tuple
 import httpx
 from instagrapi import Client
 from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
-from app.config import MEDIA_DIR, SESSIONS_DIR
+from app.config import MEDIA_DIR, SESSIONS_DIR, settings
 from app.crypto import decrypt_text
-from app.services.s3_service import download_s3_url_bytes
+from app.services.s3_service import download_s3_rel_bytes, download_s3_url_bytes
 
 
 def _session_file(project_id: int) -> Path:
@@ -32,12 +32,13 @@ def _resolve_media_path(media_url: str) -> Path:
         rel = rel[len("media/"):]
     path = MEDIA_DIR / rel
     if not path.exists():
-        # Fallback: try S3 (igposting/<rel>) or production media origin if generated on another host
+        # Fallback: try S3 (<prefix>/<rel>) or configured FALLBACK_MEDIA_ORIGIN
         path.parent.mkdir(parents=True, exist_ok=True)
-        raw = download_s3_url_bytes(f"https://hoocai-dev-s3-setup.s3.ap-south-1.amazonaws.com/igposting/{rel}")
-        if raw is None:
+        raw = download_s3_rel_bytes(rel)
+        if raw is None and settings.FALLBACK_MEDIA_ORIGIN:
+            origin = settings.FALLBACK_MEDIA_ORIGIN.rstrip("/")
             try:
-                r = httpx.get(f"https://ig.hoocaitechnologies.com/media/{rel}", timeout=30.0)
+                r = httpx.get(f"{origin}/media/{rel}", timeout=30.0)
                 if r.status_code == 200 and r.content:
                     raw = r.content
             except Exception:

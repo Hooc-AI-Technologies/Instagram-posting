@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     AWS_REGION: str = "ap-south-1"
     S3_BUCKET_NAME: str = ""
     S3_PREFIX: str = "igposting"
+    FALLBACK_MEDIA_ORIGIN: str = ""
 
     class Config:
         env_file = str(BASE_DIR / ".env")

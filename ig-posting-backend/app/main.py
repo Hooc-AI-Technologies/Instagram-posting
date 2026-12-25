@@ -78,6 +78,7 @@ from app.services.cron_service import (
     stop_scheduler,
 )
 from app.services.ig_service import (
+    _resolve_media_path,
     change_ig_profile_photo,
     fetch_ig_profile_and_posts,
     update_ig_profile_info,
@@ -1214,8 +1215,10 @@ async def create_ig_profile_photo_request(
     tmp_dir = MEDIA_DIR / f"project_{project_id}" / "profile"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     fname = f"req_avatar_{uuid.uuid4().hex[:8]}.jpg"
-    (tmp_dir / fname).write_bytes(await file.read())
-    photo_url = f"/media/project_{project_id}/profile/{fname}"
+    raw = await file.read()
+    (tmp_dir / fname).write_bytes(raw)
+    s3_url = upload_bytes_to_s3(raw, f"project_{project_id}/profile/{fname}", file.content_type or "image/jpeg")
+    photo_url = s3_url or f"/media/project_{project_id}/profile/{fname}"
 
     doc = {
         "id": next_seq("profile_change_requests"),
@@ -1258,10 +1261,7 @@ def approve_ig_profile_request(
 
     try:
         if req_doc.get("photo_url"):
-            rel = req_doc["photo_url"].lstrip("/")
-            if rel.startswith("media/"):
-                rel = rel[len("media/"):]
-            change_ig_profile_photo(p["id"], p["ig_username"], p["ig_password_enc"], MEDIA_DIR / rel)
+            change_ig_profile_photo(p["id"], p["ig_username"], p["ig_password_enc"], _resolve_media_path(req_doc["photo_url"]))
         else:
             update_ig_profile_info(
                 p["id"],
@@ -1842,15 +1842,19 @@ async def upload_manual_post(
     for f in files:
         ext = Path(f.filename or "file.jpg").suffix or ".jpg"
         fname = f"{uuid.uuid4().hex[:12]}{ext}"
-        (upload_dir / fname).write_bytes(await f.read())
-        saved_urls.append(f"/media/project_{project_id}/manual/{fname}")
+        raw = await f.read()
+        (upload_dir / fname).write_bytes(raw)
+        s3_url = upload_bytes_to_s3(raw, f"project_{project_id}/manual/{fname}", f.content_type or "application/octet-stream")
+        saved_urls.append(s3_url or f"/media/project_{project_id}/manual/{fname}")
 
     cover_url = ""
     if cover_image is not None:
         ext = Path(cover_image.filename or "cover.jpg").suffix or ".jpg"
         cname = f"cover_{uuid.uuid4().hex[:10]}{ext}"
-        (upload_dir / cname).write_bytes(await cover_image.read())
-        cover_url = f"/media/project_{project_id}/manual/{cname}"
+        craw = await cover_image.read()
+        (upload_dir / cname).write_bytes(craw)
+        s3_cover = upload_bytes_to_s3(craw, f"project_{project_id}/manual/{cname}", cover_image.content_type or "image/jpeg")
+        cover_url = s3_cover or f"/media/project_{project_id}/manual/{cname}"
 
     now = datetime.now(timezone.utc)
     doc = {
@@ -2058,8 +2062,10 @@ async def upload_media_for_existing_post(
     for f in files:
         ext = Path(f.filename or "file.jpg").suffix or ".jpg"
         fname = f"{uuid.uuid4().hex[:12]}{ext}"
-        (upload_dir / fname).write_bytes(await f.read())
-        saved_urls.append(f"/media/project_{project_id}/manual/{fname}")
+        raw = await f.read()
+        (upload_dir / fname).write_bytes(raw)
+        s3_url = upload_bytes_to_s3(raw, f"project_{project_id}/manual/{fname}", f.content_type or "application/octet-stream")
+        saved_urls.append(s3_url or f"/media/project_{project_id}/manual/{fname}")
     existing = item.get("generated_options", [])
     col.update_one(
         {"id": post_id},
