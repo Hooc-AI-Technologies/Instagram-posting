@@ -121,13 +121,22 @@ def get_authenticated_client(
     username: str,
     password_enc: str,
     verification_code: Optional[str] = None,
+    sessionid: Optional[str] = None,
 ) -> Client:
-    if not username or not password_enc:
-        raise ValueError("Instagram username and password are required.")
-    password = decrypt_text(password_enc)
+    if not username:
+        raise ValueError("Instagram username is required.")
     cl = _new_client()
 
     sess_path = _session_file(project_id)
+    if sessionid and sessionid.strip():
+        cl.login_by_sessionid(sessionid.strip())
+        _save_session(cl, project_id, sess_path)
+        return cl
+
+    if not password_enc:
+        raise ValueError("Instagram password is required.")
+    password = decrypt_text(password_enc)
+
     if not sess_path.exists():
         proj = mongo_db.projects.find_one({"id": project_id}, {"ig_session_enc": 1})
         if proj and proj.get("ig_session_enc"):
@@ -162,11 +171,12 @@ def verify_ig_credentials(
     username: str,
     password_enc: str,
     verification_code: Optional[str] = None,
+    sessionid: Optional[str] = None,
 ) -> Tuple[str, str]:
     if "@" in username:
         return "error", "Use your Instagram handle/username (without @ or email), not an email address."
     try:
-        get_authenticated_client(project_id, username, password_enc, verification_code)
+        get_authenticated_client(project_id, username, password_enc, verification_code, sessionid=sessionid)
         return "connected", ""
     except TwoFactorRequired:
         return "challenge_required", "2FA verification code required."

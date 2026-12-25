@@ -537,6 +537,7 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   const [igUser, setIgUser] = useState(project.ig_username || "");
   const [igPass, setIgPass] = useState("");
   const [ig2fa, setIg2fa] = useState("");
+  const [igSessionId, setIgSessionId] = useState("");
   const cleanVoice = (v) => (v === "Modern, engaging, authentic brand voice." ? "" : v || "");
   const [brandVoice, setBrandVoice] = useState(() => cleanVoice(project.brand_voice));
   const [defaultHashtags, setDefaultHashtags] = useState(project.default_hashtags || "");
@@ -687,9 +688,11 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
         ig_username: igUser,
         ig_password: igPass,
         verification_code: ig2fa || null,
+        ig_sessionid: igSessionId || null,
       });
       setIgPass("");
       setIg2fa("");
+      setIgSessionId("");
       if (updated.ig_status === "connected") {
         setNotice(`Connected to @${updated.ig_username} and saved session!`);
       } else {
@@ -2361,6 +2364,17 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   onChange={(e) => setIg2fa(e.target.value)}
                   placeholder="6-digit code"
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">
+                  Browser <code className="text-[11px]">sessionid</code> Cookie (optional fallback if login is blocked)
+                </label>
+                <input
+                  value={igSessionId}
+                  onChange={(e) => setIgSessionId(e.target.value)}
+                  placeholder="Paste instagram.com sessionid cookie..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900"
                 />
               </div>
               <button

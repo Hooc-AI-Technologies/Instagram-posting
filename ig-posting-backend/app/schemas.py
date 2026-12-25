@@ -97,6 +97,7 @@ class IGCredentialsIn(BaseModel):
     ig_username: str = Field(..., min_length=1)
     ig_password: Optional[str] = None
     verification_code: Optional[str] = None
+    ig_sessionid: Optional[str] = None
 
 
 class ProjectAIKeysIn(BaseModel):

@@ -1045,6 +1045,7 @@ def save_and_verify_ig_credentials(
         username=ig_username,
         password_enc=ig_password_enc,
         verification_code=payload.verification_code,
+        sessionid=payload.ig_sessionid,
     )
     db.projects.update_one(
         {"id": project_id},
