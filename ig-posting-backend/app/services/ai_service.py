@@ -356,25 +356,30 @@ def generate_caption_and_hashtags(
 
 
 def extract_carousel_slides(topic_prompt: str) -> Tuple[int, List[str]]:
-    """Parses slide count and per-slide descriptions from prompts like '3 slides: 1) ...' or 'Slide 1: ... Slides 2-3: ... Slide 4: ...'."""
+    """Parses unique slide count (1..N) and per-slide descriptions from prompts."""
     parts = re.split(r"(?:^|\s)\d+\)\s*", topic_prompt.strip())
     slides = [p.strip(" ,.;:") for p in parts[1:] if p.strip()]
     if slides:
         return len(slides), slides
 
-    # Parse "Slide 1: ... Slides 2-3: ... Slide 4: ..."
+    # Parse "Slide 1: ... Slides 2-3: ... Slide 4: ..." and deduplicate repeated Slide N blocks
     slide_matches = list(re.finditer(r"Slides?\s+(\d+)(?:\s*[-–to]+\s*(\d+))?\s*:\s*", topic_prompt, re.IGNORECASE))
     if slide_matches:
-        expanded: List[str] = []
+        by_num: dict[int, str] = {}
         for idx, m in enumerate(slide_matches):
             start_n = int(m.group(1))
             end_n = int(m.group(2)) if m.group(2) else start_n
             next_start = slide_matches[idx + 1].start() if idx + 1 < len(slide_matches) else len(topic_prompt)
-            desc = topic_prompt[m.end():next_start].strip(" ,.;:")
+            raw_desc = topic_prompt[m.end():next_start]
+            # Cut off trailing section headers like ". AI PROMPT (" or ". Headline:" or " /"
+            raw_desc = re.split(r"\.\s*(?:AI PROMPT|Headline|Layout|Bottom bar)\b", raw_desc, maxsplit=1, flags=re.IGNORECASE)[0]
+            desc = raw_desc.strip(" ,.;:/'")
             for n in range(start_n, end_n + 1):
-                expanded.append(f"Slide {n}: {desc}")
-        if expanded:
-            return len(expanded), expanded
+                if n not in by_num and desc:
+                    by_num[n] = desc
+        if by_num:
+            ordered = [f"Slide {n}: {by_num[n]}" for n in sorted(by_num)]
+            return len(ordered), ordered
 
     m = re.search(r"(\d+)\s*slides?", topic_prompt, re.IGNORECASE)
     if m:
@@ -428,11 +433,18 @@ def generate_images_for_post(
 
     if post_type == "carousel":
         slide_count, slide_prompts = extract_carousel_slides(clean_topic)
+        layout_match = re.search(r"Layout:\s*(.+)$", clean_topic, re.IGNORECASE)
+        style_note = ""
+        if layout_match:
+            # Strip other Slide N references from the layout note
+            layout_txt = re.sub(r"Slides?\s+\d+(?:\s*[-–to]+\s*\d+)?\s*:[^.]*\.?", "", layout_match.group(1), flags=re.IGNORECASE).strip()
+            if layout_txt:
+                style_note = f" Visual style: {layout_txt}."
         prompts_to_gen = []
         for i, sp in enumerate(slide_prompts):
             for v in range(count):
                 prompts_to_gen.append(
-                    f"{gist_prefix}IG carousel slide {i + 1}/{slide_count} (var #{start_index + v + 1}): {sp}. {quality_tail}"
+                    f"{gist_prefix}Design ONLY Slide {i + 1} of {slide_count} for an Instagram Carousel (var #{start_index + v + 1}). Focus EXCLUSIVELY on this single slide's content: {sp}. Do NOT cram multiple slides or other slides' text onto this image.{style_note} {quality_tail}"
                 )
     elif post_type == "story":
         prompts_to_gen = [
