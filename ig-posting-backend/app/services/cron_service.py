@@ -165,25 +165,26 @@ def _publish_one_item(project: dict, col, item: dict) -> bool:
         )
         return True
     except Exception as exc:
+        err_msg = str(exc).strip() or f"{type(exc).__name__}: {repr(exc)}"
         col.update_one(
             {"id": item["id"]},
             {
                 "$set": {
                     "status": "FAILED",
-                    "error_message": str(exc),
+                    "error_message": err_msg,
                     "updated_at": datetime.now(timezone.utc),
                 }
             },
         )
         mongo_db.projects.update_one(
             {"id": project["id"]},
-            {"$set": {"ig_last_error": str(exc)}},
+            {"$set": {"ig_last_error": err_msg}},
         )
         _add_log(
             mongo_db,
             "publisher",
             "error",
-            f"Publish failed for @{project.get('ig_username')} (Post #{item['id']}): {exc}",
+            f"Publish failed for @{project.get('ig_username')} (Post #{item['id']}): {err_msg}",
             project_id=project["id"],
             post_id=item["id"],
         )
