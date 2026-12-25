@@ -98,6 +98,7 @@ class IGCredentialsIn(BaseModel):
     ig_password: Optional[str] = None
     verification_code: Optional[str] = None
     ig_sessionid: Optional[str] = None
+    ig_totp_secret: Optional[str] = None
 
 
 class ProjectAIKeysIn(BaseModel):

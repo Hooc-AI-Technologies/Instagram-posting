@@ -537,6 +537,9 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
   const [igUser, setIgUser] = useState(project.ig_username || "");
   const [igPass, setIgPass] = useState("");
   const [ig2fa, setIg2fa] = useState("");
+  const [quick2fa, setQuick2fa] = useState("");
+  const [verifying2fa, setVerifying2fa] = useState(false);
+  const [igTotpSecret, setIgTotpSecret] = useState("");
   const [igSessionId, setIgSessionId] = useState("");
   const cleanVoice = (v) => (v === "Modern, engaging, authentic brand voice." ? "" : v || "");
   const [brandVoice, setBrandVoice] = useState(() => cleanVoice(project.brand_voice));
@@ -686,12 +689,14 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
     try {
       const updated = await api.saveIgCredentials(project.id, {
         ig_username: igUser,
-        ig_password: igPass,
+        ig_password: igPass || null,
         verification_code: ig2fa || null,
-        ig_sessionid: igSessionId || null,
+        ig_totp_secret: igTotpSecret.trim() || null,
+        ig_sessionid: igSessionId.trim() || null,
       });
       setIgPass("");
       setIg2fa("");
+      setIgTotpSecret("");
       setIgSessionId("");
       if (updated.ig_status === "connected") {
         setNotice(`Connected to @${updated.ig_username} and saved session!`);
@@ -944,6 +949,61 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
       </aside>
 
       <div className="flex-1 min-w-0 space-y-5">
+        {canApprove && project.ig_status === "challenge_required" && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!quick2fa.trim()) return;
+              setVerifying2fa(true);
+              setError("");
+              try {
+                const updated = await api.saveIgCredentials(project.id, {
+                  ig_username: project.ig_username,
+                  verification_code: quick2fa.trim(),
+                });
+                setQuick2fa("");
+                if (updated.ig_status === "connected") {
+                  toast.success(`Connected to @${updated.ig_username} and saved session!`);
+                } else {
+                  setError(updated.ig_last_error || `Status: ${updated.ig_status}`);
+                }
+                await refreshAll();
+              } catch (err) {
+                setError(err.message);
+              } finally {
+                setVerifying2fa(false);
+              }
+            }}
+            className="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                2FA / Authenticator Code Required for @{project.ig_username}
+              </div>
+              <p className="text-[11px] text-amber-800">
+                {project.ig_last_error || "Enter the 6-digit code from your Authenticator app or email/SMS to connect."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                value={quick2fa}
+                onChange={(e) => setQuick2fa(e.target.value)}
+                placeholder="6-digit code"
+                maxLength={8}
+                className="w-32 px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                disabled={verifying2fa || !quick2fa.trim()}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {verifying2fa ? "Verifying..." : "Verify & Connect"}
+              </button>
+            </div>
+          </form>
+        )}
+
         {notice && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center justify-between">
             <span>{notice}</span>
@@ -2368,13 +2428,39 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
               </div>
               <div>
                 <label className="block text-xs text-slate-600 mb-1">
-                  Browser <code className="text-[11px]">sessionid</code> Cookie (optional fallback if login is blocked)
+                  2FA Authenticator Secret Key (optional — auto-generates 6-digit codes)
                 </label>
+                <input
+                  value={igTotpSecret}
+                  onChange={(e) => setIgTotpSecret(e.target.value)}
+                  placeholder="Base32 2FA setup key"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900"
+                />
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700">
+                    Manual Web Login &amp; <code className="text-[11px]">sessionid</code> Cookie
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(
+                        "https://www.instagram.com/accounts/login/",
+                        "ig_manual_login",
+                        "width=480,height=720"
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold"
+                  >
+                    Open Instagram Login →
+                  </button>
+                </div>
                 <input
                   value={igSessionId}
                   onChange={(e) => setIgSessionId(e.target.value)}
                   placeholder="Paste instagram.com sessionid cookie..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900"
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono text-slate-900"
                 />
               </div>
               <button

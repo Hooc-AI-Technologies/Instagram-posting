@@ -1040,8 +1040,13 @@ def save_and_verify_ig_credentials(
         ig_password_enc = encrypt_text(payload.ig_password)
     else:
         ig_password_enc = p.get("ig_password_enc", "")
-        if not ig_password_enc:
-            raise HTTPException(status_code=400, detail="Instagram password is required.")
+        if not ig_password_enc and not (payload.ig_sessionid and payload.ig_sessionid.strip()):
+            raise HTTPException(status_code=400, detail="Instagram password or sessionid is required.")
+
+    if payload.ig_totp_secret and payload.ig_totp_secret.strip():
+        ig_totp_secret_enc = encrypt_text(payload.ig_totp_secret.strip())
+    else:
+        ig_totp_secret_enc = p.get("ig_totp_secret_enc", "")
 
     # Always persist credentials in MongoDB first before attempting IG verification
     db.projects.update_one(
@@ -1050,6 +1055,7 @@ def save_and_verify_ig_credentials(
             "$set": {
                 "ig_username": ig_username,
                 "ig_password_enc": ig_password_enc,
+                "ig_totp_secret_enc": ig_totp_secret_enc,
                 "ig_status": "verifying",
                 "ig_last_error": "",
                 "updated_at": datetime.now(timezone.utc),
@@ -1063,6 +1069,7 @@ def save_and_verify_ig_credentials(
         password_enc=ig_password_enc,
         verification_code=payload.verification_code,
         sessionid=payload.ig_sessionid,
+        totp_secret_enc=ig_totp_secret_enc,
     )
     db.projects.update_one(
         {"id": project_id},

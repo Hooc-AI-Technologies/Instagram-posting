@@ -1,3 +1,7 @@
+import base64
+import hashlib
+import hmac
+import struct
 import time
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -148,12 +152,26 @@ def _web_login_sessionid(username: str, password: str) -> Optional[str]:
     return None
 
 
+def _generate_totp(secret: str) -> str:
+    """Compute a 6-digit RFC 6238 TOTP code from a Base32 2FA secret key."""
+    clean = "".join(secret.strip().split()).upper()
+    pad = (-len(clean)) % 8
+    key = base64.b32decode(clean + ("=" * pad), casefold=True)
+    counter = int(time.time() // 30)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code:06d}"
+
+
 def get_authenticated_client(
     project_id: int,
     username: str,
     password_enc: str,
     verification_code: Optional[str] = None,
     sessionid: Optional[str] = None,
+    totp_secret_enc: Optional[str] = None,
 ) -> Client:
     if not username:
         raise ValueError("Instagram username is required.")
@@ -169,15 +187,23 @@ def get_authenticated_client(
         raise ValueError("Instagram password is required.")
     password = decrypt_text(password_enc)
 
-    if not sess_path.exists():
-        proj = mongo_db.projects.find_one({"id": project_id}, {"ig_session_enc": 1})
-        if proj and proj.get("ig_session_enc"):
+    proj = mongo_db.projects.find_one({"id": project_id}, {"ig_session_enc": 1, "ig_totp_secret_enc": 1})
+    if not sess_path.exists() and proj and proj.get("ig_session_enc"):
+        try:
+            sess_path.write_text(decrypt_text(proj["ig_session_enc"]), encoding="utf-8")
+        except Exception:
+            pass
+
+    effective_code = verification_code.strip() if verification_code and verification_code.strip() else None
+    if not effective_code:
+        enc_totp = totp_secret_enc or (proj.get("ig_totp_secret_enc") if proj else "")
+        if enc_totp:
             try:
-                sess_path.write_text(decrypt_text(proj["ig_session_enc"]), encoding="utf-8")
+                effective_code = _generate_totp(decrypt_text(enc_totp))
             except Exception:
                 pass
 
-    if sess_path.exists() and not verification_code:
+    if sess_path.exists() and not effective_code:
         try:
             cl.load_settings(sess_path)
             _upgrade_loaded_device(cl)
@@ -189,8 +215,8 @@ def get_authenticated_client(
             # Fall back to fresh login if cached session expired
             cl = _new_client()
 
-    if verification_code:
-        cl.login(username, password, verification_code=verification_code.strip())
+    if effective_code:
+        cl.login(username, password, verification_code=effective_code)
     else:
         try:
             cl.login(username, password)
@@ -213,11 +239,19 @@ def verify_ig_credentials(
     password_enc: str,
     verification_code: Optional[str] = None,
     sessionid: Optional[str] = None,
+    totp_secret_enc: Optional[str] = None,
 ) -> Tuple[str, str]:
     if "@" in username:
         return "error", "Use your Instagram handle/username (without @ or email), not an email address."
     try:
-        get_authenticated_client(project_id, username, password_enc, verification_code, sessionid=sessionid)
+        get_authenticated_client(
+            project_id,
+            username,
+            password_enc,
+            verification_code,
+            sessionid=sessionid,
+            totp_secret_enc=totp_secret_enc,
+        )
         return "connected", ""
     except TwoFactorRequired:
         return "challenge_required", "2FA verification code required."

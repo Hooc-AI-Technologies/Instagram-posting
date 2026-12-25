@@ -1,6 +1,7 @@
 import threading
 from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
+from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
 from pymongo.database import Database
 
 from app.config import settings
@@ -197,9 +198,16 @@ def _publish_one_item(project: dict, col, item: dict) -> bool:
                 }
             },
         )
+        is_2fa = isinstance(exc, (TwoFactorRequired, ChallengeRequired)) or any(
+            kw in err_msg.lower()
+            for kw in ("two-factor", "2fa", "challenge", "verification code")
+        )
+        proj_updates = {"ig_last_error": err_msg}
+        if is_2fa:
+            proj_updates["ig_status"] = "challenge_required"
         mongo_db.projects.update_one(
             {"id": project["id"]},
-            {"$set": {"ig_last_error": err_msg}},
+            {"$set": proj_updates},
         )
         _add_log(
             mongo_db,
