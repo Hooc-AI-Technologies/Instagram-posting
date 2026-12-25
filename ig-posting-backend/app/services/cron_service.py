@@ -44,6 +44,7 @@ def run_generation_cron() -> dict:
                 if not claimed:
                     continue
                 try:
+                    usage_out = {"calls": 0, "cost_usd": 0.0}
                     post_type = item.get("post_type", "photo")
                     if post_type == "story":
                         caption = ""
@@ -59,6 +60,7 @@ def run_generation_cron() -> dict:
                                 brand_voice=project.get("brand_voice", ""),
                                 default_hashtags=project.get("default_hashtags", ""),
                                 post_type=post_type,
+                                usage_out=usage_out,
                             )
                             if not caption:
                                 caption = gen_cap
@@ -74,6 +76,7 @@ def run_generation_cron() -> dict:
                         brand_voice=project.get("brand_voice", ""),
                         post_type=item.get("post_type", "photo"),
                         count=2,
+                        usage_out=usage_out,
                     )
                     col.update_one(
                         {"id": item["id"]},
@@ -85,9 +88,23 @@ def run_generation_cron() -> dict:
                                 "status": "PENDING_APPROVAL",
                                 "error_message": "",
                                 "updated_at": datetime.now(timezone.utc),
-                            }
+                            },
+                            "$inc": {
+                                "ai_api_calls": usage_out["calls"],
+                                "ai_cost_usd": usage_out["cost_usd"],
+                            },
                         },
                     )
+                    if usage_out["calls"] > 0:
+                        mongo_db.projects.update_one(
+                            {"id": project["id"]},
+                            {
+                                "$inc": {
+                                    "total_ai_calls": usage_out["calls"],
+                                    "total_ai_cost_usd": usage_out["cost_usd"],
+                                }
+                            },
+                        )
                     processed += 1
                     _add_log(
                         mongo_db,

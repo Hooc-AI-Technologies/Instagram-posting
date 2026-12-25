@@ -138,6 +138,8 @@ class ProjectOut(BaseModel):
     approved_count: int = 0
     published_count: int = 0
     needs_generation_count: int = 0
+    total_ai_calls: int = 0
+    total_ai_cost_usd: float = 0.0
 
 
 class CalendarRowCreate(BaseModel):
@@ -188,6 +190,8 @@ class PostOut(BaseModel):
     ig_permalink: str
     error_message: str
     rejection_reason: str = ""
+    ai_api_calls: int = 0
+    ai_cost_usd: float = 0.0
     created_by_user_id: Optional[int] = None
     created_by_name: str = ""
     created_at: datetime

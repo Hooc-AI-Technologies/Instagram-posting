@@ -5,7 +5,7 @@ import uuid
 from collections import deque
 from io import BytesIO
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 import httpx
 from PIL import Image, ImageOps
 from app.config import MEDIA_DIR
@@ -267,6 +267,27 @@ def build_brand_gist(
     return fallback
 
 
+def _estimate_openai_image_cost(model: str, size: str, quality: str = "high") -> float:
+    if model == "dall-e-3":
+        return 0.08 if "1792" in size else 0.04
+    # gpt-image-1 / gpt-image-2 pricing
+    is_portrait = "1536" in size or "1792" in size
+    if quality == "low":
+        return 0.016 if is_portrait else 0.011
+    if quality == "medium":
+        return 0.063 if is_portrait else 0.042
+    return 0.25 if is_portrait else 0.167
+
+
+def _estimate_openai_text_cost(resp) -> float:
+    usage = getattr(resp, "usage", None)
+    if not usage:
+        return 0.0002
+    in_tok = getattr(usage, "prompt_tokens", 0) or 0
+    out_tok = getattr(usage, "completion_tokens", 0) or 0
+    return round((in_tok * 0.15 + out_tok * 0.60) / 1_000_000, 6)
+
+
 def generate_caption_and_hashtags(
     project: dict,
     provider: str,
@@ -274,6 +295,7 @@ def generate_caption_and_hashtags(
     brand_voice: str,
     default_hashtags: str,
     post_type: str,
+    usage_out: Optional[dict] = None,
 ) -> Tuple[str, str]:
     brand_gist = (project.get("brand_gist") or "").strip()
     brand_ctx = f" Brand context: {brand_gist}." if brand_gist else ""
@@ -308,6 +330,9 @@ def generate_caption_and_hashtags(
                 last_err = exc
         if resp is None:
             raise last_err
+        if usage_out is not None:
+            usage_out["calls"] = usage_out.get("calls", 0) + 1
+            usage_out["cost_usd"] = round(usage_out.get("cost_usd", 0.0) + _estimate_openai_text_cost(resp), 4)
         data = json.loads(resp.choices[0].message.content or "{}")
         return data.get("caption", ""), data.get("hashtags", default_hashtags)
 
@@ -366,6 +391,7 @@ def generate_images_for_post(
     count: int = 3,
     start_index: int = 0,
     _allow_fallback: bool = True,
+    usage_out: Optional[dict] = None,
 ) -> List[str]:
     aspect = "9:16" if post_type in ("reel", "story") else "1:1"
     brand_gist = (project.get("brand_gist") or "").strip()
@@ -458,6 +484,13 @@ def generate_images_for_post(
                         if img_model.startswith("gpt-image"):
                             kwargs["quality"] = "high"
                         resp = client.images.generate(**kwargs)
+                        if usage_out is not None:
+                            usage_out["calls"] = usage_out.get("calls", 0) + 1
+                            usage_out["cost_usd"] = round(
+                                usage_out.get("cost_usd", 0.0)
+                                + _estimate_openai_image_cost(img_model, target_size, kwargs.get("quality", "high")),
+                                4,
+                            )
                         break
                     except Exception as exc:
                         last_err = exc

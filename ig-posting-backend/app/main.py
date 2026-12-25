@@ -157,6 +157,8 @@ def _to_project_out(db: Database, p: dict) -> ProjectOut:
         approved_count=statuses.count("APPROVED"),
         published_count=statuses.count("PUBLISHED"),
         needs_generation_count=statuses.count("NEEDS_GENERATION"),
+        total_ai_calls=int(p.get("total_ai_calls", 0) or 0),
+        total_ai_cost_usd=round(float(p.get("total_ai_cost_usd", 0.0) or 0.0), 4),
     )
 
 
@@ -180,6 +182,8 @@ def _to_post_out(item: dict) -> PostOut:
         ig_permalink=item.get("ig_permalink", ""),
         error_message=item.get("error_message", ""),
         rejection_reason=item.get("rejection_reason", ""),
+        ai_api_calls=int(item.get("ai_api_calls", 0) or 0),
+        ai_cost_usd=round(float(item.get("ai_cost_usd", 0.0) or 0.0), 4),
         created_by_user_id=item.get("created_by_user_id"),
         created_by_name=item.get("created_by_name", ""),
         created_at=item["created_at"],
@@ -1887,21 +1891,28 @@ def generate_now_for_post(
     ensure_project_access(user, item["project_id"])
 
     try:
-        caption = (item.get("caption") or "").strip()
-        hashtags = (item.get("hashtags") or "").strip()
-        if not caption or not hashtags:
-            cap, tags = generate_caption_and_hashtags(
-                project=project,
-                provider=item.get("ai_provider", "gemini"),
-                topic_prompt=item.get("topic_prompt", ""),
-                brand_voice=project.get("brand_voice", ""),
-                default_hashtags=project.get("default_hashtags", ""),
-                post_type=item.get("post_type", "photo"),
-            )
-            if not caption:
-                caption = cap
-            if not hashtags:
-                hashtags = tags
+        usage_out = {"calls": 0, "cost_usd": 0.0}
+        post_type = item.get("post_type", "photo")
+        if post_type == "story":
+            caption = ""
+            hashtags = ""
+        else:
+            caption = (item.get("caption") or "").strip()
+            hashtags = (item.get("hashtags") or "").strip()
+            if not caption or not hashtags:
+                cap, tags = generate_caption_and_hashtags(
+                    project=project,
+                    provider=item.get("ai_provider", "gemini"),
+                    topic_prompt=item.get("topic_prompt", ""),
+                    brand_voice=project.get("brand_voice", ""),
+                    default_hashtags=project.get("default_hashtags", ""),
+                    post_type=post_type,
+                    usage_out=usage_out,
+                )
+                if not caption:
+                    caption = cap
+                if not hashtags:
+                    hashtags = tags
 
         urls = generate_images_for_post(
             project=project,
@@ -1910,8 +1921,9 @@ def generate_now_for_post(
             provider=item.get("ai_provider", "openai"),
             topic_prompt=item.get("topic_prompt", ""),
             brand_voice=project.get("brand_voice", ""),
-            post_type=item.get("post_type", "photo"),
+            post_type=post_type,
             count=2,
+            usage_out=usage_out,
         )
         col.update_one(
             {"id": post_id},
@@ -1924,9 +1936,23 @@ def generate_now_for_post(
                     "error_message": "",
                     "rejection_reason": "",
                     "updated_at": datetime.now(timezone.utc),
-                }
+                },
+                "$inc": {
+                    "ai_api_calls": usage_out["calls"],
+                    "ai_cost_usd": usage_out["cost_usd"],
+                },
             },
         )
+        if usage_out["calls"] > 0:
+            db.projects.update_one(
+                {"id": project["id"]},
+                {
+                    "$inc": {
+                        "total_ai_calls": usage_out["calls"],
+                        "total_ai_cost_usd": usage_out["cost_usd"],
+                    }
+                },
+            )
         return _to_post_out(col.find_one({"id": post_id}))
     except Exception as exc:
         col.update_one(
@@ -1945,6 +1971,7 @@ def generate_more_for_post(
         raise HTTPException(status_code=404, detail="Post not found")
     ensure_project_access(user, item["project_id"])
     existing = item.get("generated_options", [])
+    usage_out = {"calls": 0, "cost_usd": 0.0}
 
     if item.get("post_type") == "carousel":
         slide_count = max(1, item.get("carousel_slides", 3))
@@ -1961,6 +1988,7 @@ def generate_more_for_post(
             post_type="carousel",
             count=1,
             start_index=per_slide,
+            usage_out=usage_out,
         )
         # Merge into per-slide groups: [S1_old + S1_new, S2_old + S2_new, ...]
         merged: List[str] = []
@@ -1981,6 +2009,7 @@ def generate_more_for_post(
             post_type=item.get("post_type", "photo"),
             count=1,
             start_index=len(existing),
+            usage_out=usage_out,
         )
         updated_options = existing + new_urls
 
@@ -1991,9 +2020,23 @@ def generate_more_for_post(
                 "generated_options": updated_options,
                 "status": "PENDING_APPROVAL",
                 "updated_at": datetime.now(timezone.utc),
-            }
+            },
+            "$inc": {
+                "ai_api_calls": usage_out["calls"],
+                "ai_cost_usd": usage_out["cost_usd"],
+            },
         },
     )
+    if usage_out["calls"] > 0:
+        db.projects.update_one(
+            {"id": project["id"]},
+            {
+                "$inc": {
+                    "total_ai_calls": usage_out["calls"],
+                    "total_ai_cost_usd": usage_out["cost_usd"],
+                }
+            },
+        )
     return _to_post_out(col.find_one({"id": post_id}))
 
 
