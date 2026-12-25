@@ -1,5 +1,5 @@
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 from pymongo.database import Database
 
@@ -239,8 +239,20 @@ def run_publishing_cron() -> dict:
     published = 0
     errors = 0
     now = datetime.now(timezone.utc)
+    stale_cutoff = now - timedelta(minutes=4)
     for project in mongo_db.projects.find():
         col = get_project_posts_col(project)
+        # Unstick any post left in PUBLISHING > 4 minutes (e.g. interrupted by server restart)
+        col.update_many(
+            {"status": "PUBLISHING", "updated_at": {"$lt": stale_cutoff}},
+            {
+                "$set": {
+                    "status": "FAILED",
+                    "error_message": "Publish timed out or interrupted. Click Retry.",
+                    "updated_at": now,
+                }
+            },
+        )
         due_items = list(
             col.find({"status": "APPROVED", "scheduled_at": {"$lte": now}}).sort("scheduled_at", 1)
         )

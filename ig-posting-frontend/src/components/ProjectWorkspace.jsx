@@ -1367,6 +1367,20 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   <span className="text-xs text-slate-500">Post #{selectedHistoryPost.id}</span>
                   {canApprove && (
                     <>
+                      {["FAILED", "PUBLISHING", "APPROVED"].includes(selectedHistoryPost.status) && (
+                        <button
+                          onClick={async () => {
+                            await api.retryPost(selectedHistoryPost.id);
+                            toast.success(`Post #${selectedHistoryPost.id} queued for publishing.`);
+                            setSelectedHistoryPost(null);
+                            await refreshAll();
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />{" "}
+                          {selectedHistoryPost.status === "APPROVED" ? "Publish Now" : "Retry Publish"}
+                        </button>
+                      )}
                       <button
                         onClick={() => {
                           if (!editingHistory) {
