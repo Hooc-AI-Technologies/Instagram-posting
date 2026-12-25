@@ -2,8 +2,10 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 import httpx
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from instagrapi import Client
 from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
+from instagrapi.types import StoryMedia
 from app.config import MEDIA_DIR, SESSIONS_DIR, settings
 from app.crypto import decrypt_text, encrypt_text
 from app.database import db as mongo_db
@@ -174,6 +176,45 @@ def verify_ig_credentials(
         return "error", str(exc)
 
 
+def _build_share_story_image(image_path: Path, username: str) -> Path:
+    """Render a native-looking 1080x1920 (9:16) 'Share Post to Story' card with blurred ambient background."""
+    src = Image.open(image_path).convert("RGB")
+    bg = ImageOps.fit(src, (1080, 1920), method=Image.Resampling.LANCZOS)
+    bg = bg.filter(ImageFilter.GaussianBlur(radius=45))
+    bg = ImageEnhance.Brightness(bg).enhance(0.55)
+
+    card_w = 880
+    scale = card_w / max(1, src.width)
+    img_h = min(1320, int(src.height * scale))
+    fg = src.resize((card_w, img_h), Image.Resampling.LANCZOS)
+
+    header_h = 64
+    card_h = header_h + img_h
+    card = Image.new("RGBA", (card_w, card_h), (255, 255, 255, 255))
+    draw = ImageDraw.Draw(card)
+    try:
+        font = ImageFont.truetype("arial.ttf", 28)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((28, 18), f"@{username}", fill=(15, 23, 42, 255), font=font)
+    card.paste(fg, (0, header_h))
+
+    # Rounded mask
+    mask = Image.new("L", (card_w, card_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, card_w, card_h], radius=28, fill=255)
+
+    canvas = bg.convert("RGBA")
+    x = (1080 - card_w) // 2
+    y = (1920 - card_h) // 2
+    canvas.paste(card, (x, y), mask)
+
+    out_dir = MEDIA_DIR / "s3_cache"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"story_share_{image_path.stem}.jpg"
+    canvas.convert("RGB").save(out_path, format="JPEG", quality=92)
+    return out_path
+
+
 def publish_to_instagram(
     project_id: int,
     username: str,
@@ -214,21 +255,26 @@ def publish_to_instagram(
     code = getattr(media, "code", "")
     permalink = f"https://www.instagram.com/p/{code}/" if code else ""
 
-    # Auto-share every feed post (photo / carousel / reel) to Stories as well
+    # Auto-share every feed post (photo / carousel / reel) to Stories as a native-style 9:16 card
     if post_type in {"photo", "carousel", "reel"}:
         first_path = local_paths[0]
         is_video = first_path.suffix.lower() in {".mp4", ".mov", ".webm"}
         try:
             if is_video:
-                cl.video_upload_to_story(first_path, medias=[media])
+                cl.video_upload_to_story(first_path, medias=[StoryMedia(media_pk=int(media.pk), user_id=int(cl.user_id))])
             else:
-                cl.photo_upload_to_story(first_path, medias=[media])
+                story_card = _build_share_story_image(first_path, username)
+                cl.photo_upload_to_story(
+                    story_card,
+                    medias=[StoryMedia(media_pk=int(media.pk), user_id=int(cl.user_id))],
+                )
         except Exception:
             try:
                 if is_video:
                     cl.video_upload_to_story(first_path)
                 else:
-                    cl.photo_upload_to_story(first_path)
+                    story_card = _build_share_story_image(first_path, username)
+                    cl.photo_upload_to_story(story_card)
             except Exception:
                 pass
 
