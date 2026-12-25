@@ -96,15 +96,24 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="InstaFlow Multi-Project Auto Poster", lifespan=lifespan)
 
-cors_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()] or ["*"]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+raw_cors = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+if not raw_cors or "*" in raw_cors:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[],
+        allow_origin_regex=r".*",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=raw_cors,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 
