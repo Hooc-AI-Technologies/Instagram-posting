@@ -6,7 +6,7 @@ from instagrapi import Client
 from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
 from app.config import MEDIA_DIR, SESSIONS_DIR, settings
 from app.crypto import decrypt_text
-from app.services.s3_service import download_s3_rel_bytes, download_s3_url_bytes
+from app.services.s3_service import download_s3_rel_bytes, download_s3_url_bytes, upload_bytes_to_s3
 
 
 def _session_file(project_id: int) -> Path:
@@ -56,6 +56,61 @@ def _no_stdin_challenge_handler(username, choice):
     )
 
 
+_MODERN_APP_VERSION = "449.0.0.52.84"
+_MODERN_VERSION_CODE = "1079242191"
+_MODERN_BLOKS_ID = "799db3e387d7a21a19c72918b8698b6cd28a1516ade363792c100ed45a0f9f0b"
+_MODERN_DEVICE = {
+    "android_version": 34,
+    "android_release": "14",
+    "dpi": "480dpi",
+    "resolution": "1344x2992",
+    "manufacturer": "Google/google",
+    "device": "husky",
+    "model": "Pixel 8 Pro",
+    "cpu": "husky",
+    "app_version": _MODERN_APP_VERSION,
+    "version_code": _MODERN_VERSION_CODE,
+    "bloks_versioning_id": _MODERN_BLOKS_ID,
+}
+
+
+def _new_client() -> Client:
+    cl = Client()
+    cl.delay_range = [1, 3]
+    cl.challenge_code_handler = _no_stdin_challenge_handler
+    cl.password_encrypt = lambda pw: f"#PWD_INSTAGRAM:0:{int(time.time())}:{pw}"
+    cl.set_device(_MODERN_DEVICE)
+    cl.set_user_agent(
+        f"Instagram {_MODERN_APP_VERSION} Android (34/14; 480dpi; 1344x2992; Google/google; Pixel 8 Pro; husky; husky; en_US; {_MODERN_VERSION_CODE})"
+    )
+    return cl
+
+
+def _upgrade_loaded_device(cl: Client) -> None:
+    ds = getattr(cl, "device_settings", None) or {}
+    ver = str(ds.get("app_version", "0"))
+    try:
+        major = int(ver.split(".")[0])
+    except Exception:
+        major = 0
+    if major < 400:
+        merged = {**ds, **_MODERN_DEVICE}
+        cl.set_device(merged)
+        cl.set_user_agent(
+            f"Instagram {_MODERN_APP_VERSION} Android (34/14; 480dpi; 1344x2992; Google/google; Pixel 8 Pro; husky; husky; en_US; {_MODERN_VERSION_CODE})"
+        )
+
+
+def _save_session(cl: Client, project_id: int, sess_path: Path) -> None:
+    cl.dump_settings(sess_path)
+    try:
+        upload_bytes_to_s3(
+            sess_path.read_bytes(), f"sessions/project_{project_id}_session.json", "application/json"
+        )
+    except Exception:
+        pass
+
+
 def get_authenticated_client(
     project_id: int,
     username: str,
@@ -65,32 +120,32 @@ def get_authenticated_client(
     if not username or not password_enc:
         raise ValueError("Instagram username and password are required.")
     password = decrypt_text(password_enc)
-    cl = Client()
-    cl.delay_range = [1, 3]
-    cl.challenge_code_handler = _no_stdin_challenge_handler
-    cl.password_encrypt = lambda pw: f"#PWD_INSTAGRAM:0:{int(time.time())}:{pw}"
+    cl = _new_client()
 
     sess_path = _session_file(project_id)
+    if not sess_path.exists():
+        s3_sess = download_s3_rel_bytes(f"sessions/project_{project_id}_session.json")
+        if s3_sess:
+            sess_path.write_bytes(s3_sess)
+
     if sess_path.exists() and not verification_code:
         try:
             cl.load_settings(sess_path)
+            _upgrade_loaded_device(cl)
             cl.login(username, password)
             cl.get_timeline_feed()
-            cl.dump_settings(sess_path)
+            _save_session(cl, project_id, sess_path)
             return cl
         except Exception:
             # Fall back to fresh login if cached session expired
-            cl = Client()
-            cl.delay_range = [1, 3]
-            cl.challenge_code_handler = _no_stdin_challenge_handler
-            cl.password_encrypt = lambda pw: f"#PWD_INSTAGRAM:0:{int(time.time())}:{pw}"
+            cl = _new_client()
 
     if verification_code:
         cl.login(username, password, verification_code=verification_code.strip())
     else:
         cl.login(username, password)
 
-    cl.dump_settings(sess_path)
+    _save_session(cl, project_id, sess_path)
     return cl
 
 
