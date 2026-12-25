@@ -54,5 +54,8 @@ def download_s3_url_bytes(url: str) -> Optional[bytes]:
     if len(parts) != 2:
         return None
     key = parts[1].split("?", 1)[0]
-    resp = _s3_client().get_object(Bucket=bucket, Key=key)
-    return resp["Body"].read()
+    try:
+        resp = _s3_client().get_object(Bucket=bucket, Key=key)
+        return resp["Body"].read()
+    except Exception:
+        return None

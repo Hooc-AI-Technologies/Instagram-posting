@@ -32,7 +32,20 @@ def _resolve_media_path(media_url: str) -> Path:
         rel = rel[len("media/"):]
     path = MEDIA_DIR / rel
     if not path.exists():
-        raise FileNotFoundError(f"Media file not found: {path}")
+        # Fallback: try S3 (igposting/<rel>) or production media origin if generated on another host
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = download_s3_url_bytes(f"https://hoocai-dev-s3-setup.s3.ap-south-1.amazonaws.com/igposting/{rel}")
+        if raw is None:
+            try:
+                r = httpx.get(f"https://ig.hoocaitechnologies.com/media/{rel}", timeout=30.0)
+                if r.status_code == 200 and r.content:
+                    raw = r.content
+            except Exception:
+                raw = None
+        if raw:
+            path.write_bytes(raw)
+        else:
+            raise FileNotFoundError(f"Media file not found: {path}")
     return path
 
 
