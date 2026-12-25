@@ -5,8 +5,9 @@ import httpx
 from instagrapi import Client
 from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
 from app.config import MEDIA_DIR, SESSIONS_DIR, settings
-from app.crypto import decrypt_text
-from app.services.s3_service import download_s3_rel_bytes, download_s3_url_bytes, upload_bytes_to_s3
+from app.crypto import decrypt_text, encrypt_text
+from app.database import db as mongo_db
+from app.services.s3_service import download_s3_rel_bytes, download_s3_url_bytes
 
 
 def _session_file(project_id: int) -> Path:
@@ -104,8 +105,10 @@ def _upgrade_loaded_device(cl: Client) -> None:
 def _save_session(cl: Client, project_id: int, sess_path: Path) -> None:
     cl.dump_settings(sess_path)
     try:
-        upload_bytes_to_s3(
-            sess_path.read_bytes(), f"sessions/project_{project_id}_session.json", "application/json"
+        enc = encrypt_text(sess_path.read_text(encoding="utf-8"))
+        mongo_db.projects.update_one(
+            {"id": project_id},
+            {"$set": {"ig_session_enc": enc}},
         )
     except Exception:
         pass
@@ -124,9 +127,12 @@ def get_authenticated_client(
 
     sess_path = _session_file(project_id)
     if not sess_path.exists():
-        s3_sess = download_s3_rel_bytes(f"sessions/project_{project_id}_session.json")
-        if s3_sess:
-            sess_path.write_bytes(s3_sess)
+        proj = mongo_db.projects.find_one({"id": project_id}, {"ig_session_enc": 1})
+        if proj and proj.get("ig_session_enc"):
+            try:
+                sess_path.write_text(decrypt_text(proj["ig_session_enc"]), encoding="utf-8")
+            except Exception:
+                pass
 
     if sess_path.exists() and not verification_code:
         try:
