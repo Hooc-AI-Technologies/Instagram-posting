@@ -22,8 +22,6 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
   const [igUsername, setIgUsername] = useState("");
   const [igPassword, setIgPassword] = useState("");
   const [ig2fa, setIg2fa] = useState("");
-  const [igTotpSecret, setIgTotpSecret] = useState("");
-  const [igSessionId, setIgSessionId] = useState("");
   const [saving, setSaving] = useState(false);
   const [creationStep, setCreationStep] = useState(0);
   const [pending2faProject, setPending2faProject] = useState(null);
@@ -40,14 +38,11 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
         name: name.trim(),
         client_name: name.trim(),
       });
-      if (igUsername.trim() && (igPassword || igSessionId.trim())) {
+      if (igUsername.trim() && igPassword) {
         setCreationStep(2);
         const updated = await api.saveIgCredentials(created.id, {
           ig_username: igUsername.trim(),
-          ig_password: igPassword || null,
-          verification_code: ig2fa.trim() || null,
-          ig_totp_secret: igTotpSecret.trim() || null,
-          ig_sessionid: igSessionId.trim() || null,
+          ig_password: igPassword,
         });
         if (updated.ig_status === "challenge_required") {
           await onRefresh();
@@ -64,8 +59,6 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
       setIgUsername("");
       setIgPassword("");
       setIg2fa("");
-      setIgTotpSecret("");
-      setIgSessionId("");
       setPending2faProject(null);
       setShowCreate(false);
       onSelectProject(created.id);
@@ -97,8 +90,6 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
     setIgUsername("");
     setIgPassword("");
     setIg2fa("");
-    setIgTotpSecret("");
-    setIgSessionId("");
     setPending2faProject(null);
     setError("");
     setShowCreate(true);
@@ -397,66 +388,14 @@ export default function ProjectsOverview({ projects, currentUser, onSelectProjec
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Instagram Password {!igSessionId.trim() && "*"}
-                  </label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Instagram Password *</label>
                   <input
                     type="password"
-                    required={!igSessionId.trim()}
+                    required
                     value={igPassword}
                     onChange={(e) => setIgPassword(e.target.value)}
                     placeholder="••••••••"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Authenticator 2FA Code (optional)
-                    </label>
-                    <input
-                      value={ig2fa}
-                      onChange={(e) => setIg2fa(e.target.value)}
-                      placeholder="6-digit code"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      2FA Secret Key (optional)
-                    </label>
-                    <input
-                      value={igTotpSecret}
-                      onChange={(e) => setIgTotpSecret(e.target.value)}
-                      placeholder="Base32 2FA key (auto-TOTP)"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-800">
-                      Manual Web Login &amp; Store Session
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        window.open(
-                          "https://www.instagram.com/accounts/login/",
-                          "ig_manual_login",
-                          "width=480,height=720"
-                        )
-                      }
-                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold"
-                    >
-                      Open Instagram Login →
-                    </button>
-                  </div>
-                  <input
-                    value={igSessionId}
-                    onChange={(e) => setIgSessionId(e.target.value)}
-                    placeholder="Paste sessionid cookie after logging in (optional)"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
