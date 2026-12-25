@@ -4,7 +4,7 @@ from typing import List, Optional, Tuple
 import httpx
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from instagrapi import Client
-from instagrapi.exceptions import ChallengeRequired, TwoFactorRequired
+from instagrapi.exceptions import ChallengeRequired, ClientNeedsUpgradeError, TwoFactorRequired
 from instagrapi.types import StoryMedia
 from app.config import MEDIA_DIR, SESSIONS_DIR, settings
 from app.crypto import decrypt_text, encrypt_text
@@ -116,6 +116,38 @@ def _save_session(cl: Client, project_id: int, sess_path: Path) -> None:
         pass
 
 
+def _web_login_sessionid(username: str, password: str) -> Optional[str]:
+    """Fallback web login to obtain a fresh sessionid when mobile login hits ClientNeedsUpgradeError."""
+    try:
+        with httpx.Client(
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "X-IG-App-ID": "936619743392459",
+                "Referer": "https://www.instagram.com/accounts/login/",
+            },
+            follow_redirects=True,
+            timeout=20.0,
+        ) as s:
+            s.get("https://www.instagram.com/accounts/login/")
+            csrf = s.cookies.get("csrftoken", "")
+            r = s.post(
+                "https://www.instagram.com/api/v1/web/accounts/login/ajax/",
+                headers={"X-CSRFToken": csrf, "X-Requested-With": "XMLHttpRequest"},
+                data={
+                    "username": username,
+                    "enc_password": f"#PWD_INSTAGRAM_BROWSER:0:{int(time.time())}:{password}",
+                    "queryParams": "{}",
+                    "optIntoOneTap": "false",
+                },
+            )
+            sid = s.cookies.get("sessionid")
+            if r.status_code == 200 and sid:
+                return sid
+    except Exception:
+        pass
+    return None
+
+
 def get_authenticated_client(
     project_id: int,
     username: str,
@@ -160,7 +192,16 @@ def get_authenticated_client(
     if verification_code:
         cl.login(username, password, verification_code=verification_code.strip())
     else:
-        cl.login(username, password)
+        try:
+            cl.login(username, password)
+        except ClientNeedsUpgradeError:
+            sid = _web_login_sessionid(username, password)
+            if sid:
+                cl.login_by_sessionid(sid)
+            else:
+                raise ChallengeRequired(
+                    "Instagram blocked automated login (upgrade/checkpoint). Approve the login in your Instagram app or paste a browser sessionid cookie once."
+                )
 
     _save_session(cl, project_id, sess_path)
     return cl
