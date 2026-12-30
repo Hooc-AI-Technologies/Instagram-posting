@@ -83,8 +83,18 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
       return next.filter(Boolean);
     });
   }
+  const toLocalInput = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+
   const [caption, setCaption] = useState(post.caption || "");
   const [hashtags, setHashtags] = useState(post.hashtags || "");
+  const [scheduledLocal, setScheduledLocal] = useState(() => toLocalInput(post.scheduled_at));
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
+  const [rescheduleInput, setRescheduleInput] = useState("");
   const [rejectReason, setRejectReason] = useState("");
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [showRegenBox, setShowRegenBox] = useState(false);
@@ -92,6 +102,10 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
   const [busy, setBusy] = useState(false);
   const [previewItem, setPreviewItem] = useState(null);
   const isStory = post.post_type === "story";
+
+  useEffect(() => {
+    setScheduledLocal(toLocalInput(post.scheduled_at));
+  }, [post.scheduled_at]);
 
   function toggleMedia(url) {
     if (post.post_type === "carousel") {
@@ -103,19 +117,35 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
     }
   }
 
-  async function handleApprove() {
-    if (selected.length === 0) return toast.error("Select at least one image or video first.");
+  const isPastDate =
+    !scheduledLocal || Number.isNaN(new Date(scheduledLocal).getTime()) || new Date(scheduledLocal).getTime() <= Date.now();
+
+  async function submitApprove(scheduledIso) {
     setBusy(true);
     try {
       await api.approvePost(post.id, {
         selected_media: selected,
         caption: isStory ? "" : caption,
         hashtags: isStory ? "" : hashtags,
+        scheduled_at: scheduledIso,
       });
+      toast.success(`Post #${post.id} approved and scheduled.`);
       await onAction();
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleApprove() {
+    if (selected.length === 0) return toast.error("Select at least one image or video first.");
+    const parsed = scheduledLocal ? new Date(scheduledLocal) : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      // Suggest 15 minutes from now as a sensible default
+      setRescheduleInput(toLocalInput(new Date(Date.now() + 15 * 60000).toISOString()));
+      setShowRescheduleModal(true);
+      return;
+    }
+    await submitApprove(parsed.toISOString());
   }
 
   async function handleGenerateMore() {
@@ -173,9 +203,30 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
           <span className="px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600">
             {post.source_mode === "ai" ? `AI (${post.ai_provider})` : "Manual Upload"}
           </span>
-          <span className="text-xs text-slate-500">
-            Scheduled: {new Date(post.scheduled_at).toLocaleString()}
-          </span>
+          {canApprove ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-slate-500">Scheduled:</span>
+              <input
+                type="datetime-local"
+                value={scheduledLocal}
+                onChange={(e) => setScheduledLocal(e.target.value)}
+                disabled={busy}
+                className={`px-2 py-1 rounded-lg border text-xs bg-slate-50 focus:bg-white focus:outline-none ${isPastDate
+                    ? "border-amber-300 text-amber-800 focus:border-amber-500"
+                    : "border-slate-200 text-slate-700 focus:border-indigo-500"
+                  }`}
+              />
+              {isPastDate && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                  Past date
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-xs text-slate-500">
+              Scheduled: {new Date(post.scheduled_at).toLocaleString()}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {canApprove && (post.ai_api_calls > 0 || post.ai_cost_usd > 0) && (
@@ -220,8 +271,8 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
                           key={url}
                           onClick={() => selectSlideOption(sIdx, url)}
                           className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition aspect-square bg-slate-100 ${isSelected
-                              ? "border-emerald-500 ring-2 ring-emerald-500/25"
-                              : "border-slate-200 hover:border-slate-400"
+                            ? "border-emerald-500 ring-2 ring-emerald-500/25"
+                            : "border-slate-200 hover:border-slate-400"
                             }`}
                         >
                           <img src={mediaUrl(url)} alt={`Slide ${sIdx + 1} #${optIdx + 1}`} className="w-full h-full object-cover" />
@@ -452,6 +503,89 @@ function ApprovalCard({ post, project, igProfilePic, canApprove, onAction }) {
           >
             Confirm Reject
           </button>
+        </div>
+      )}
+
+      {showRescheduleModal && canApprove && (
+        <div
+          onClick={() => !busy && setShowRescheduleModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-md w-full bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Scheduled Time is in the Past</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Post #{post.id} was scheduled for{" "}
+                  <span className="font-medium text-slate-800">
+                    {scheduledLocal ? new Date(scheduledLocal).toLocaleString() : new Date(post.scheduled_at).toLocaleString()}
+                  </span>
+                  , which has already passed. Choose when to publish it:
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-700">New Publish Date &amp; Time</label>
+              <input
+                type="datetime-local"
+                min={toLocalInput(new Date().toISOString())}
+                value={rescheduleInput}
+                onChange={(e) => setRescheduleInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-500"
+              />
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[
+                  { label: "In 5 mins", addMs: 5 * 60000 },
+                  { label: "In 1 hour", addMs: 60 * 60000 },
+                  { label: "Tomorrow", addMs: 24 * 60 * 60000 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setRescheduleInput(toLocalInput(new Date(Date.now() + preset.addMs).toISOString()))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowRescheduleModal(false)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  const dt = rescheduleInput ? new Date(rescheduleInput) : null;
+                  if (!dt || Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+                    toast.error("Please select a future date and time.");
+                    return;
+                  }
+                  setScheduledLocal(rescheduleInput);
+                  setShowRescheduleModal(false);
+                  await submitApprove(dt.toISOString());
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+              >
+                <Check className="w-3.5 h-3.5" /> Approve &amp; Schedule
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -919,8 +1053,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                 key={item.id}
                 onClick={() => setTab(item.id)}
                 className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${active
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent hover:border-slate-200"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent hover:border-slate-200"
                   }`}
               >
                 <span className="flex items-center gap-2.5">
@@ -1052,25 +1186,25 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                     <AlertTriangle className="w-4 h-4" />
                     Rejected Posts ({rejectedPosts.length}) — Action Required
                   </div>
-                    { canApprove && (
-                      <button
-                        onClick={async () => {
-                          const ok = await confirmDialog({
-                            title: "Clear Rejected Posts",
-                            message: "Are you sure you want to permanently remove all rejected posts?",
-                            confirmText: "Clear All",
-                            danger: true,
-                          });
-                          if (!ok) return;
-                          await api.clearRejected(project.id);
-                          toast.success("All rejected posts cleared.");
-                          await refreshAll();
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
-                      >
-                        <Trash2 className="w-3 h-3" /> Clear All
-                      </button>
-                    )}
+                  {canApprove && (
+                    <button
+                      onClick={async () => {
+                        const ok = await confirmDialog({
+                          title: "Clear Rejected Posts",
+                          message: "Are you sure you want to permanently remove all rejected posts?",
+                          confirmText: "Clear All",
+                          danger: true,
+                        });
+                        if (!ok) return;
+                        await api.clearRejected(project.id);
+                        toast.success("All rejected posts cleared.");
+                        await refreshAll();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
+                    >
+                      <Trash2 className="w-3 h-3" /> Clear All
+                    </button>
+                  )}
                 </div>
                 {rejectedPosts.map((rp) => (
                   <div key={rp.id} className="p-3 rounded-xl bg-white border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1562,12 +1696,12 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                   </div>
                   <span
                     className={`px-2.5 py-0.5 rounded-full font-semibold text-[10px] ${selectedHistoryPost.status === "PUBLISHED"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : selectedHistoryPost.status === "APPROVED"
-                          ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                          : selectedHistoryPost.status === "FAILED"
-                            ? "bg-rose-50 text-rose-700 border border-rose-200"
-                            : "bg-slate-100 text-slate-700"
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      : selectedHistoryPost.status === "APPROVED"
+                        ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                        : selectedHistoryPost.status === "FAILED"
+                          ? "bg-rose-50 text-rose-700 border border-rose-200"
+                          : "bg-slate-100 text-slate-700"
                       }`}
                   >
                     {selectedHistoryPost.status}
@@ -1593,9 +1727,8 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                         <img
                           src={mediaUrl(currentUrl)}
                           alt=""
-                          className={`w-full h-full ${
-                            selectedHistoryPost.post_type === "story" ? "object-contain" : "object-cover"
-                          }`}
+                          className={`w-full h-full ${selectedHistoryPost.post_type === "story" ? "object-contain" : "object-cover"
+                            }`}
                         />
                       );
                     })()}
@@ -1718,12 +1851,12 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                         <div className="flex items-center gap-2 text-xs">
                           <span
                             className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${p.status === "PUBLISHED"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : p.status === "APPROVED"
-                                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                                  : p.status === "FAILED"
-                                    ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                    : "bg-slate-100 text-slate-700"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : p.status === "APPROVED"
+                                ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                : p.status === "FAILED"
+                                  ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                  : "bg-slate-100 text-slate-700"
                               }`}
                           >
                             {p.status}
@@ -2296,10 +2429,10 @@ export default function ProjectWorkspace({ project, currentUser, onRefreshProjec
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${req.status === "APPROVED"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : req.status === "REJECTED"
-                                  ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                  : "bg-amber-50 text-amber-700 border border-amber-200"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : req.status === "REJECTED"
+                                ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                : "bg-amber-50 text-amber-700 border border-amber-200"
                               }`}
                           >
                             {req.status}
