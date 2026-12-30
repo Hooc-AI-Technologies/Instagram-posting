@@ -1,3 +1,4 @@
+import random
 import threading
 from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -7,7 +8,7 @@ from pymongo.database import Database
 from app.config import settings
 from app.database import db as mongo_db, get_project_posts_col, next_seq
 from app.services.ai_service import generate_caption_and_hashtags, generate_images_for_post
-from app.services.ig_service import publish_to_instagram
+from app.services.ig_service import publish_to_instagram, start_human_ig_session
 
 scheduler = BackgroundScheduler()
 _gen_lock = threading.Lock()
@@ -232,11 +233,41 @@ def publish_single_post(project_id: int, post_id: int) -> None:
     _publish_one_item(project, col, item)
 
 
+def warmup_ig_session(project_id: int) -> None:
+    project = mongo_db.projects.find_one({"id": project_id})
+    if not project or project.get("ig_status") == "challenge_required":
+        return
+    start_human_ig_session(
+        project_id=project["id"],
+        username=project.get("ig_username", ""),
+        password_enc=project.get("ig_password_enc", ""),
+        duration_minutes=30,
+    )
+
+
 def schedule_post_publish(project_id: int, post_id: int, scheduled_at: datetime) -> None:
     if scheduled_at.tzinfo is None:
         scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
     now = datetime.now(timezone.utc)
-    run_at = scheduled_at if scheduled_at > now else now
+    if scheduled_at > now + timedelta(minutes=2):
+        # Add natural random jitter (+15s to +150s) so posts don't fire on exact :00 ticks
+        run_at = scheduled_at + timedelta(seconds=random.randint(15, 150))
+    else:
+        run_at = scheduled_at if scheduled_at > now else now
+
+    # Start a ~30-min human IG browsing session 10-18 minutes before scheduled publish
+    warmup_offset = timedelta(minutes=random.randint(10, 18))
+    warmup_at = run_at - warmup_offset
+    if warmup_at > now:
+        scheduler.add_job(
+            warmup_ig_session,
+            "date",
+            run_date=warmup_at,
+            args=[project_id],
+            id=f"warmup_{project_id}_{post_id}",
+            replace_existing=True,
+        )
+
     scheduler.add_job(
         publish_single_post,
         "date",

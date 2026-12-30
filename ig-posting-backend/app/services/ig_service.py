@@ -4,6 +4,7 @@ import hmac
 import random
 import re
 import struct
+import threading
 import time
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -374,9 +375,12 @@ def _extract_story_stickers(topic_prompt: str) -> Tuple[List[StoryPoll], List[St
     return polls, links
 
 
-def _simulate_human_activity(cl: Client) -> None:
-    """Perform randomized, safe read-only Instagram actions with natural pauses before posting."""
-    time.sleep(random.uniform(1.5, 3.8))
+_active_human_sessions: dict[int, bool] = {}
+_human_session_lock = threading.Lock()
+
+
+def _run_random_ig_browse_action(cl: Client) -> None:
+    """Execute one safe, read-only Instagram browse action."""
     actions = [
         lambda: cl.get_timeline_feed(),
         lambda: cl.get_reels_tray_feed(),
@@ -385,14 +389,63 @@ def _simulate_human_activity(cl: Client) -> None:
         lambda: cl.user_info(cl.user_id),
         lambda: cl.user_medias_v1(cl.user_id, amount=4),
     ]
-    chosen = random.sample(actions, k=random.randint(2, 3))
-    for act in chosen:
+    act = random.choice(actions)
+    try:
+        act()
+    except Exception:
+        pass
+
+
+def start_human_ig_session(
+    project_id: int,
+    username: str,
+    password_enc: str,
+    duration_minutes: int = 30,
+) -> None:
+    """Start a background ~30-minute human-like browsing session for a project if not already active."""
+    with _human_session_lock:
+        if _active_human_sessions.get(project_id):
+            return
+        _active_human_sessions[project_id] = True
+
+    def _worker():
         try:
-            act()
+            cl = get_authenticated_client(project_id, username, password_enc)
+            end_at = time.time() + max(5, duration_minutes) * 60
+            while time.time() < end_at:
+                _run_random_ig_browse_action(cl)
+                # Sleep 45s - 135s between scroll/tap bursts like a real user
+                remaining = end_at - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(remaining, random.uniform(45.0, 135.0)))
         except Exception:
             pass
-        time.sleep(random.uniform(1.1, 2.8))
-    time.sleep(random.uniform(1.5, 3.5))
+        finally:
+            with _human_session_lock:
+                _active_human_sessions.pop(project_id, None)
+
+    t = threading.Thread(target=_worker, daemon=True, name=f"ig-human-{project_id}")
+    t.start()
+
+
+def _simulate_typing_delay(text: str) -> None:
+    """Pause proportionally to caption/hashtag length to mimic human typing & editing time."""
+    if not text or not text.strip():
+        time.sleep(random.uniform(3.0, 7.0))
+        return
+    # ~45-70ms per char, clamped between 6s and 28s so it never trips stale publish timeouts
+    est = len(text) * random.uniform(0.045, 0.07)
+    time.sleep(max(6.0, min(28.0, est)))
+
+
+def _simulate_human_activity(cl: Client) -> None:
+    """Perform randomized, safe read-only Instagram actions with natural pauses right before posting."""
+    time.sleep(random.uniform(3.0, 7.0))
+    for _ in range(random.randint(4, 6)):
+        _run_random_ig_browse_action(cl)
+        time.sleep(random.uniform(2.5, 5.5))
+    time.sleep(random.uniform(3.0, 6.0))
 
 
 def publish_to_instagram(
@@ -412,6 +465,7 @@ def publish_to_instagram(
     cl = get_authenticated_client(project_id, username, password_enc)
     _simulate_human_activity(cl)
     full_caption = f"{caption.strip()}\n\n{hashtags.strip()}".strip()
+    _simulate_typing_delay(full_caption)
     local_paths = [_resolve_media_path(u) for u in media_urls]
 
     if post_type == "photo":
@@ -440,7 +494,7 @@ def publish_to_instagram(
 
     # Auto-share every feed post (photo / carousel / reel) to Stories as a native-style 9:16 card
     if post_type in {"photo", "carousel", "reel"}:
-        time.sleep(random.uniform(3.0, 6.5))
+        time.sleep(random.uniform(10.0, 28.0))
         first_path = local_paths[0]
         is_video = first_path.suffix.lower() in {".mp4", ".mov", ".webm"}
         try:
@@ -462,6 +516,8 @@ def publish_to_instagram(
             except Exception:
                 pass
 
+    # Continue browsing naturally in background after posting (~15-20 min tail of the 30-min session)
+    start_human_ig_session(project_id, username, password_enc, duration_minutes=random.randint(15, 22))
     return media_id, permalink
 
 
