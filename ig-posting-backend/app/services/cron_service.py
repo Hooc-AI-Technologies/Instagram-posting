@@ -160,6 +160,7 @@ def _publish_one_item(project: dict, col, item: dict) -> bool:
             caption=item.get("caption", ""),
             hashtags=item.get("hashtags", ""),
             cover_image_url=item.get("cover_image_path", ""),
+            topic_prompt=item.get("topic_prompt", ""),
         )
         col.update_one(
             {"id": item["id"]},

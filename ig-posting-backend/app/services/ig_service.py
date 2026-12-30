@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import hmac
+import random
+import re
 import struct
 import time
 from pathlib import Path
@@ -9,7 +11,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from instagrapi import Client
 from instagrapi.exceptions import ChallengeRequired, ClientNeedsUpgradeError, TwoFactorRequired
-from instagrapi.types import StoryMedia
+from instagrapi.types import StoryLink, StoryMedia, StoryPoll
 from app.config import MEDIA_DIR, SESSIONS_DIR, settings
 from app.crypto import decrypt_text, encrypt_text
 from app.database import db as mongo_db
@@ -300,6 +302,99 @@ def _build_share_story_image(image_path: Path, username: str) -> Path:
     return out_path
 
 
+def _extract_story_stickers(topic_prompt: str) -> Tuple[List[StoryPoll], List[StoryLink]]:
+    """Parse optional Poll: and Link: directives from a story's topic_prompt."""
+    polls: List[StoryPoll] = []
+    links: List[StoryLink] = []
+    text = (topic_prompt or "").strip()
+    if not text:
+        return polls, links
+
+    # Match Poll: Question | Option A | Option B  OR  Poll: Question [Opt1 / Opt2]  OR  Poll: Question (Opt1 vs Opt2)
+    poll_m = re.search(
+        r"\bPoll\s*:\s*(.+?)(?=(?:\s+(?:Link|URL|Swipe\s*Up|Layout|AI\s*PROMPT)\s*:|\n|$))",
+        text,
+        re.IGNORECASE,
+    )
+    if poll_m:
+        raw_poll = poll_m.group(1).strip().strip('"').strip("'")
+        question = raw_poll
+        opts: List[str] = []
+
+        # Try | separator: Question | Opt1 | Opt2
+        if "|" in raw_poll:
+            parts = [p.strip() for p in raw_poll.split("|") if p.strip()]
+            if len(parts) >= 3:
+                question, opts = parts[0], parts[1:3]
+            elif len(parts) == 2:
+                question = parts[0]
+                opts = [o.strip() for o in re.split(r"\s*/\s*|\s+vs\.?\s+", parts[1], flags=re.IGNORECASE) if o.strip()][:2]
+        else:
+            # Try [Opt1 / Opt2] or (Opt1 vs Opt2) or - Opt1 / Opt2
+            bracket_m = re.search(r"[\[\(]([^\]\)]+)[\]\)]\s*$", raw_poll)
+            if bracket_m:
+                question = raw_poll[: bracket_m.start()].strip(" -–—:")
+                opts = [o.strip() for o in re.split(r"\s*/\s*|\s+vs\.?\s+", bracket_m.group(1), flags=re.IGNORECASE) if o.strip()][:2]
+            else:
+                dash_m = re.search(r"^(.*?\?)\s*[-–—]?\s*(.+)$", raw_poll)
+                if dash_m and ("/" in dash_m.group(2) or " vs " in dash_m.group(2).lower()):
+                    question = dash_m.group(1).strip()
+                    opts = [o.strip() for o in re.split(r"\s*/\s*|\s+vs\.?\s+", dash_m.group(2), flags=re.IGNORECASE) if o.strip()][:2]
+
+        clean_opts = []
+        for o in opts:
+            cleaned = re.sub(r"^(?:Option\s*[AB12]|[AB12])\s*[:\.\)]\s*", "", o, flags=re.IGNORECASE).strip()
+            if cleaned:
+                clean_opts.append(cleaned[:24])
+        if len(clean_opts) < 2:
+            clean_opts = ["Yes", "No"]
+
+        polls.append(
+            StoryPoll(
+                x=0.5,
+                y=0.68,
+                width=0.72,
+                height=0.22,
+                question=question[:80] or "Quick Poll",
+                options=clean_opts[:2],
+            )
+        )
+
+    link_m = re.search(r"\b(?:Link|URL|Swipe\s*Up)\s*:\s*(https?://[^\s,;]+)", text, re.IGNORECASE)
+    if link_m:
+        links.append(
+            StoryLink(
+                webUri=link_m.group(1).strip(),
+                x=0.5,
+                y=0.84,
+                width=0.50,
+                height=0.14,
+            )
+        )
+    return polls, links
+
+
+def _simulate_human_activity(cl: Client) -> None:
+    """Perform randomized, safe read-only Instagram actions with natural pauses before posting."""
+    time.sleep(random.uniform(1.5, 3.8))
+    actions = [
+        lambda: cl.get_timeline_feed(),
+        lambda: cl.get_reels_tray_feed(),
+        lambda: cl.news_inbox_v1(),
+        lambda: cl.direct_threads(amount=3),
+        lambda: cl.user_info(cl.user_id),
+        lambda: cl.user_medias_v1(cl.user_id, amount=4),
+    ]
+    chosen = random.sample(actions, k=random.randint(2, 3))
+    for act in chosen:
+        try:
+            act()
+        except Exception:
+            pass
+        time.sleep(random.uniform(1.1, 2.8))
+    time.sleep(random.uniform(1.5, 3.5))
+
+
 def publish_to_instagram(
     project_id: int,
     username: str,
@@ -309,11 +404,13 @@ def publish_to_instagram(
     caption: str,
     hashtags: str,
     cover_image_url: str = "",
+    topic_prompt: str = "",
 ) -> Tuple[str, str]:
     if not media_urls:
         raise ValueError("No media files selected for publishing.")
 
     cl = get_authenticated_client(project_id, username, password_enc)
+    _simulate_human_activity(cl)
     full_caption = f"{caption.strip()}\n\n{hashtags.strip()}".strip()
     local_paths = [_resolve_media_path(u) for u in media_urls]
 
@@ -329,10 +426,11 @@ def publish_to_instagram(
         media = cl.clip_upload(local_paths[0], full_caption, thumbnail=thumb)
     elif post_type == "story":
         p = local_paths[0]
+        polls, links = _extract_story_stickers(topic_prompt)
         if p.suffix.lower() in {".mp4", ".mov", ".webm"}:
-            media = cl.video_upload_to_story(p)
+            media = cl.video_upload_to_story(p, polls=polls, links=links)
         else:
-            media = cl.photo_upload_to_story(p)
+            media = cl.photo_upload_to_story(p, polls=polls, links=links)
     else:
         raise ValueError(f"Unsupported post_type: {post_type}")
 
@@ -342,6 +440,7 @@ def publish_to_instagram(
 
     # Auto-share every feed post (photo / carousel / reel) to Stories as a native-style 9:16 card
     if post_type in {"photo", "carousel", "reel"}:
+        time.sleep(random.uniform(3.0, 6.5))
         first_path = local_paths[0]
         is_video = first_path.suffix.lower() in {".mp4", ".mov", ".webm"}
         try:

@@ -555,8 +555,14 @@ def generate_images_for_post(
                     f"{gist_prefix}Design ONLY Slide {i + 1} of {slide_count} for an Instagram Carousel (var #{start_index + v + 1}). Focus EXCLUSIVELY on this single slide's content: {sp}. Render ONLY this slide's single headline/point and visual — do NOT cram other slides' content, numbered lists (S1, S2, S3...), or full-post summaries onto this image.{style_note} {quality_tail}"
                 )
     elif post_type == "story":
+        has_poll = bool(re.search(r"\bPoll\s*:", clean_topic, re.IGNORECASE))
+        poll_note = (
+            " Leave a clean, uncluttered open area in the lower-middle (around 60%-80% down) for an interactive Instagram Poll sticker — do NOT draw fake poll buttons."
+            if has_poll
+            else ""
+        )
         prompts_to_gen = [
-            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {clean_topic}. Keep generous 12% safe margins on left and right edges so no text or icons are cut off; no square borders. {quality_tail}"
+            f"{gist_prefix}Full-bleed vertical 9:16 Instagram Story (var #{start_index + idx + 1}): {clean_topic}. Keep generous 12% safe margins on left and right edges so no text or icons are cut off; no square borders.{poll_note} {quality_tail}"
             for idx in range(count)
         ]
     else:
