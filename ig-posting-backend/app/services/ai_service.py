@@ -355,15 +355,21 @@ def generate_caption_and_hashtags(
     return data.get("caption", ""), data.get("hashtags", default_hashtags)
 
 
-def extract_carousel_slides(topic_prompt: str) -> Tuple[int, List[str]]:
-    """Parses unique slide count (1..N) and per-slide descriptions from prompts."""
+def _parse_carousel_slides(topic_prompt: str) -> Tuple[int, List[str], bool]:
+    """Parses unique slide count (1..N), per-slide descriptions, and whether explicit per-slide markers were found."""
     parts = re.split(r"(?:^|\s)\d+\)\s*", topic_prompt.strip())
     slides = [p.strip(" ,.;:") for p in parts[1:] if p.strip()]
-    if slides:
-        return len(slides), slides
+    if len(slides) >= 2:
+        return len(slides), slides, True
 
-    # Parse "Slide 1: ... Slides 2-3: ... Slide 4: ..." and deduplicate repeated Slide N blocks
-    slide_matches = list(re.finditer(r"Slides?\s+(\d+)(?:\s*[-–to]+\s*(\d+))?\s*:\s*", topic_prompt, re.IGNORECASE))
+    # Parse "Slide 1: ... Slides 2-3: ... Slide 4: ..." or "S1: ... S2: ..." and deduplicate repeated Slide N blocks
+    slide_matches = list(
+        re.finditer(
+            r"\b(?:Slides?|S)\s*(\d+)(?:\s*[-–to]+\s*(\d+))?\s*[:\-–—]\s*",
+            topic_prompt,
+            re.IGNORECASE,
+        )
+    )
     if slide_matches:
         by_num: dict[int, str] = {}
         for idx, m in enumerate(slide_matches):
@@ -377,15 +383,107 @@ def extract_carousel_slides(topic_prompt: str) -> Tuple[int, List[str]]:
             for n in range(start_n, end_n + 1):
                 if n not in by_num and desc:
                     by_num[n] = desc
-        if by_num:
+        if len(by_num) >= 2:
             ordered = [f"Slide {n}: {by_num[n]}" for n in sorted(by_num)]
-            return len(ordered), ordered
+            return len(ordered), ordered, True
 
     m = re.search(r"(\d+)\s*slides?", topic_prompt, re.IGNORECASE)
     if m:
         n = max(2, min(10, int(m.group(1))))
-        return n, [f"{topic_prompt} — Slide {i + 1} of {n}" for i in range(n)]
-    return 3, [f"{topic_prompt} — Slide {i + 1}" for i in range(3)]
+        return n, [f"{topic_prompt} — Slide {i + 1} of {n}" for i in range(n)], False
+    return 3, [f"{topic_prompt} — Slide {i + 1}" for i in range(3)], False
+
+
+def extract_carousel_slides(topic_prompt: str) -> Tuple[int, List[str]]:
+    """Parses unique slide count (1..N) and per-slide descriptions from prompts."""
+    count, slides, _ = _parse_carousel_slides(topic_prompt)
+    return count, slides
+
+
+def _plan_carousel_slides_with_ai(
+    project: dict,
+    provider: str,
+    topic_prompt: str,
+    slide_count: int,
+    usage_out: Optional[dict] = None,
+) -> List[str]:
+    """Split an unsegmented carousel brief into distinct, non-overlapping per-slide prompts."""
+    sys_msg = (
+        f"You are an Instagram carousel creative director. Split the given carousel brief into exactly {slide_count} "
+        "distinct, non-overlapping slide image prompts.\n"
+        "CRITICAL RULES:\n"
+        "1. Each slide MUST contain ONLY ONE focused headline/point/stat and its visual concept.\n"
+        "2. NEVER repeat the full brief, all stats, or other slides' bullet points on every slide.\n"
+        "3. Slide 1 must be a clean cover/hook slide (main title + hero visual, NO list of stats/points).\n"
+        "4. Middle slides must each cover ONE distinct point/stat/feature.\n"
+        "5. The final slide must be the closing/CTA slide.\n"
+        "6. Return ONLY valid JSON: {\"slides\": [\"Slide 1: ...\", \"Slide 2: ...\", ...]} with exactly "
+        f"{slide_count} strings."
+    )
+    user_msg = f"Carousel brief:\n{topic_prompt}"
+
+    raw_json = ""
+    if provider == "openai":
+        api_key = get_project_ai_key(project, "openai")
+        if api_key:
+            try:
+                from openai import OpenAI
+
+                client = OpenAI(api_key=api_key)
+                resp = client.chat.completions.create(
+                    model="gpt-4o-mini",
+                    messages=[
+                        {"role": "system", "content": sys_msg},
+                        {"role": "user", "content": user_msg},
+                    ],
+                    response_format={"type": "json_object"},
+                )
+                if usage_out is not None:
+                    usage_out["calls"] = usage_out.get("calls", 0) + 1
+                    usage_out["cost_usd"] = round(
+                        usage_out.get("cost_usd", 0.0) + _estimate_openai_text_cost(resp), 4
+                    )
+                raw_json = resp.choices[0].message.content or ""
+            except Exception:
+                raw_json = ""
+
+    if not raw_json:
+        gemini_key = get_project_ai_key(project, "gemini")
+        if gemini_key:
+            try:
+                from google import genai
+                from google.genai import types
+
+                client = genai.Client(api_key=gemini_key)
+                resp = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=f"{sys_msg}\n\n{user_msg}",
+                    config=types.GenerateContentConfig(response_mime_type="application/json"),
+                )
+                raw_json = resp.text or ""
+            except Exception:
+                raw_json = ""
+
+    if raw_json:
+        try:
+            data = json.loads(raw_json)
+            slides = [str(s).strip() for s in (data.get("slides") or []) if str(s).strip()]
+            if len(slides) >= 2:
+                return slides[:slide_count] if len(slides) >= slide_count else slides
+        except Exception:
+            pass
+
+    # Deterministic fallback: partition sentences/lines across slides instead of duplicating the entire brief
+    chunks = [c.strip() for c in re.split(r"[\n•]+|(?<=[.!?])\s+", topic_prompt) if c.strip()]
+    if len(chunks) >= slide_count:
+        per = max(1, len(chunks) // slide_count)
+        grouped = []
+        for i in range(slide_count):
+            start = i * per
+            end = len(chunks) if i == slide_count - 1 else (i + 1) * per
+            grouped.append(f"Slide {i + 1}: " + " ".join(chunks[start:end]))
+        return grouped
+    return [f"Slide {i + 1} of {slide_count}: {topic_prompt}" for i in range(slide_count)]
 
 
 def generate_images_for_post(
@@ -432,19 +530,29 @@ def generate_images_for_post(
     quality_tail = "Rich editorial social media infographic design, crisp bold sans-serif typography, clean vector UI cards and realistic 3D/editorial illustrations, balanced whitespace, high-contrast readable text, modern Swiss-editorial layout, no distorted SVGs, no gibberish text, no watermarks."
 
     if post_type == "carousel":
-        slide_count, slide_prompts = extract_carousel_slides(clean_topic)
+        slide_count, slide_prompts, has_explicit = _parse_carousel_slides(clean_topic)
+        if not has_explicit:
+            slide_prompts = _plan_carousel_slides_with_ai(
+                project, provider, clean_topic, slide_count, usage_out=usage_out
+            )
+            slide_count = len(slide_prompts)
         layout_match = re.search(r"Layout:\s*(.+)$", clean_topic, re.IGNORECASE)
         style_note = ""
         if layout_match:
             # Strip other Slide N references from the layout note
-            layout_txt = re.sub(r"Slides?\s+\d+(?:\s*[-–to]+\s*\d+)?\s*:[^.]*\.?", "", layout_match.group(1), flags=re.IGNORECASE).strip()
+            layout_txt = re.sub(
+                r"\b(?:Slides?|S)\s*\d+(?:\s*[-–to]+\s*\d+)?\s*[:\-–—][^.]*\.?",
+                "",
+                layout_match.group(1),
+                flags=re.IGNORECASE,
+            ).strip()
             if layout_txt:
                 style_note = f" Visual style: {layout_txt}."
         prompts_to_gen = []
         for i, sp in enumerate(slide_prompts):
             for v in range(count):
                 prompts_to_gen.append(
-                    f"{gist_prefix}Design ONLY Slide {i + 1} of {slide_count} for an Instagram Carousel (var #{start_index + v + 1}). Focus EXCLUSIVELY on this single slide's content: {sp}. Do NOT cram multiple slides or other slides' text onto this image.{style_note} {quality_tail}"
+                    f"{gist_prefix}Design ONLY Slide {i + 1} of {slide_count} for an Instagram Carousel (var #{start_index + v + 1}). Focus EXCLUSIVELY on this single slide's content: {sp}. Render ONLY this slide's single headline/point and visual — do NOT cram other slides' content, numbered lists (S1, S2, S3...), or full-post summaries onto this image.{style_note} {quality_tail}"
                 )
     elif post_type == "story":
         prompts_to_gen = [
